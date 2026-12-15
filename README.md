@@ -6,7 +6,17 @@ Buy fruit, make juice, set prices, and sell to customers. Hire chefs and
 cashiers to automate production and sales, keep the shop open so customers
 arrive, and watch your margins as taxes and wages rise.
 
+**[Download the latest release](https://github.com/huangzh283/super_juice_inc/releases/latest)**
+— no git required. Prefer to run from source? See [Run](#run).
+
 ## Run
+
+Requires Python 3.10+ and one dependency (`clear`). Run the game from this
+folder: `names.txt` and `saves/` are resolved relative to the working directory.
+
+### macOS and Linux
+
+The commands are the same on both:
 
 ```sh
 python3 -m venv .venv
@@ -14,8 +24,15 @@ python3 -m venv .venv
 .venv/bin/python terminal_prototype.py
 ```
 
-`names.txt` and `saves/` are read from the project directory, so run the game
-from here.
+### Windows
+
+Use PowerShell or Command Prompt:
+
+```bat
+py -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python terminal_prototype.py
+```
 
 ## How to play
 
