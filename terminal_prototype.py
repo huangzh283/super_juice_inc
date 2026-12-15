@@ -29,6 +29,9 @@ STAFF_HOURS_PER_MONTH = 20.0
 CHEF_WORTH_PER_REST_REDUCTION = 5.0
 CASHIER_WORTH_PER_BONUS = 50.0
 MAX_CASHIER_MULTIPLIER = 2.0
+# Cashiers are the only staff who bring money in, so they keep a short
+# cooldown; a long rest made their income invisible in the monthly total.
+CASHIER_REST_TURNS = 2
 STAFF_ACTIVITY_LOG_LIMIT = 10
 
 # ======================================================================
@@ -43,6 +46,8 @@ month = 1
 tax_rate = INITIAL_TAX_RATE
 customer_arrival_in = random.randint(CUSTOMER_ARRIVAL_MIN, CUSTOMER_ARRIVAL_MAX)
 shop_open = True
+# Cashier sales earned since the last payroll, shown on Advance Month.
+staff_earnings_since_payroll = 0.0
 shop_items = {
     "apple": 1.00,
     "banana": 0.50,
@@ -479,6 +484,8 @@ def chef_prepare_one(chef):
 
 # A cashier fills the first waiting order that is in stock.
 def cashier_serve_one(cashier):
+    global staff_earnings_since_payroll
+
     for index, customer in enumerate(customer_list):
         order = customer.order
         if made_juices.get(order["juice"], 0) < order["quantity"]:
@@ -486,6 +493,7 @@ def cashier_serve_one(cashier):
         earnings = fill_customer_order(index)
         if earnings is None:
             continue
+        staff_earnings_since_payroll += earnings
         cashier.log_activity(
             f"Filled {customer.return_name()}'s order for ${earnings:.2f}."
         )
@@ -665,6 +673,8 @@ def cancel_stale_staff_requests():
 
 # Chefs with more worth recover faster between orders.
 def get_staff_rest_time(staff):
+    if isinstance(staff, Cashier):
+        return CASHIER_REST_TURNS
     rest_time = staff.wait_time
     if isinstance(staff, Chef):
         reduction = int(float(staff["hourly_worth"]) // CHEF_WORTH_PER_REST_REDUCTION)
@@ -887,6 +897,7 @@ def save_game(slot_number):
         "tax_rate": tax_rate,
         "customer_arrival_in": customer_arrival_in,
         "shop_open": shop_open,
+        "staff_earnings_since_payroll": staff_earnings_since_payroll,
     }
 
     try:
@@ -903,6 +914,7 @@ def load_game(slot_number):
     global balance, cart, inventory, made_juices, juice_prices
     global staff_list, customer_list
     global month, tax_rate, customer_arrival_in, shop_open
+    global staff_earnings_since_payroll
 
     save_path = get_save_path(slot_number)
     if not save_path.exists():
@@ -972,6 +984,9 @@ def load_game(slot_number):
                 "customer_arrival_in",
                 random.randint(CUSTOMER_ARRIVAL_MIN, CUSTOMER_ARRIVAL_MAX),
             )
+        )
+        staff_earnings_since_payroll = max(
+            0.0, float(save_data.get("staff_earnings_since_payroll", 0.0))
         )
         return True
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
@@ -1909,18 +1924,24 @@ def generate_customer_at_random_interval():
 
 # Advance to the next month and apply staff wages plus taxes.
 def advance_month():
-    global balance, month, tax_rate
+    global balance, month, tax_rate, staff_earnings_since_payroll
 
     month += 1
 
     staff_wages = sum(calculate_staff_salary(staff) for staff in staff_list)
+    staff_earned = staff_earnings_since_payroll
     taxes = max(0.0, balance) * tax_rate
     total_expenses = staff_wages + taxes
 
     print(f"Advanced to Month {month}.")
+    staff_net = staff_earned - staff_wages
+    staff_net_sign = "-" if staff_net < 0 else "+"
+    print(f"Staff earned: ${staff_earned:.2f}")
     print(f"Staff wages: ${staff_wages:.2f}")
+    print(f"Staff net: {staff_net_sign}${abs(staff_net):.2f}")
     print(f"Taxes: ${taxes:.2f}")
     print(f"Total expenses: ${total_expenses:.2f}")
+    staff_earnings_since_payroll = 0.0
 
     if total_expenses > balance:
         balance = 0.0
