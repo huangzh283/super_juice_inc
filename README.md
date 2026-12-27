@@ -9,6 +9,7 @@ A juice-company management game, playable in the terminal.
 Buy fruit, make juice, set prices, and sell to customers. Hire chefs and
 cashiers to automate production and sales, keep the shop open so customers
 arrive, and watch your margins as wages and taxes come due every 30 turns.
+Build the business to a **$2,000** balance to win.
 
 **[Download the latest release](https://github.com/huangzh283/super_juice_inc/releases/latest)**
 — no git required. Prefer to run from source? See [Run](#run).
@@ -40,7 +41,9 @@ py terminal_prototype.py
 - **Sell** sets prices or sells stock wholesale at 50% of retail while the
   shop is open.
 - **Staff** hires chefs and cashiers, sets pay no lower than each role's base
-  wage, and shows their status.
+  wage, sets the monthly auto-supply budget, and shows their status.
+- **Customers** shows waiting orders, patience, and each customer's willingness
+  to pay.
 - **Settings** ends the month early, opens or closes the shop, or starts a new
   game.
 - **Help** (option 9) shows prices, stock, costs, and wages in one screen.
@@ -50,10 +53,19 @@ wages are paid and tax is charged on monthly profit (revenue minus ingredient
 costs and staff wages), not on your bank balance. The tax rate rises from 10%
 toward a 30% cap. If you cannot pay, the business goes bankrupt: cash, stock,
 and ingredients are liquidated, the shop closes, and you can start a new game
-from **Settings**.
+from **Settings**. Saves use format version 5; older saves still load.
 
-Chefs prepare orders from inventory. If they are missing ingredients, they
-create a purchase request you can approve or deny under **Staff > Staff Status**.
+Chefs prepare orders from inventory. They auto-buy missing ingredients up to
+the monthly supply budget (default **$25**) and skip orders they cannot fund.
+Set the budget to **$0** under **Staff** to switch to manual purchase requests,
+which you approve or deny under **Staff > Staff Status**. Expert Chefs prepare
+up to **2 orders per turn**; Intermediate Chefs prepare **1**.
+
+You start with only apple juice in customer demand. Crafting a juice unlocks it
+for future orders, and earlier recipes stay more common. A customer's
+satisfaction raises their patience and willingness to pay, so prices above what
+they will pay produce no sale. Reach **$2,000** to win; **Settings > Start New
+Game** starts over after a win or bankruptcy.
 
 ## Layout
 

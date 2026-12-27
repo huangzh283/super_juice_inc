@@ -34,11 +34,20 @@ CUSTOMER_MIN_PATIENCE = 8
 CUSTOMER_MAX_PATIENCE = 14
 CUSTOMER_ARRIVAL_MIN = 3
 CUSTOMER_ARRIVAL_MAX = 7
+CUSTOMER_MIN_SATISFACTION = 60
+CUSTOMER_MAX_SATISFACTION = 100
+CUSTOMER_PATIENCE_BONUS_DIVISOR = 10
+CUSTOMER_PRICE_WILLINGNESS_DIVISOR = 200.0
+STARTING_UNLOCKED_JUICES = ["apple juice"]
+WIN_TARGET_BALANCE = 2000.00
 
 # Staff work part-time in this small shop, so monthly wages stay in line with
 # the profit from a handful of juice orders.
 STAFF_HOURS_PER_MONTH = 20.0
 CHEF_WORTH_PER_REST_REDUCTION = 5.0
+EXPERT_CHEF_ORDERS_PER_TURN = 2
+DEFAULT_STAFF_SUPPLY_BUDGET = 25.0
+MAX_STAFF_SUPPLY_BUDGET = 10000.0
 CASHIER_WORTH_PER_BONUS = 50.0
 MAX_CASHIER_MULTIPLIER = 2.0
 # Cashiers are the only staff who bring money in, so they keep a short
@@ -60,6 +69,10 @@ tax_rate = INITIAL_TAX_RATE
 customer_arrival_in = random.randint(CUSTOMER_ARRIVAL_MIN, CUSTOMER_ARRIVAL_MAX)
 shop_open = True
 game_over = False
+game_won = False
+unlocked_juices = list(STARTING_UNLOCKED_JUICES)
+staff_supply_budget = DEFAULT_STAFF_SUPPLY_BUDGET
+auto_supply_spent = 0.0
 # Cashier sales earned since the last payroll, shown on Advance Month.
 staff_earnings_since_payroll = 0.0
 # Monthly profit counters used as the tax base.
@@ -304,7 +317,7 @@ class Customer(Person):
         self.satisfaction = satisfaction
         self.patience = patience
         self.order = order or {
-            "juice": random.choice(list(juice_recipes)),
+            "juice": choose_customer_order_juice(),
             "quantity": random.randint(CUSTOMER_MIN_ORDER, CUSTOMER_MAX_ORDER),
         }
 
@@ -359,7 +372,7 @@ staff_roles = {
 
 SAVE_DIRECTORY = Path(__file__).resolve().parent / "saves"
 SAVE_DIRECTORY.mkdir(exist_ok=True)
-SAVE_VERSION = 4
+SAVE_VERSION = 5
 
 # ======================================================================
 # General Helper Functions
@@ -390,7 +403,7 @@ def shop_is_open():
 
 def open_shop():
     global shop_open
-    if game_over:
+    if game_over or game_won:
         return False
     shop_open = True
     return True
@@ -401,11 +414,31 @@ def close_shop():
     shop_open = False
 
 
+def is_game_finished():
+    return game_over or game_won
+
+
+def check_win_condition():
+    global game_won
+
+    if game_over or game_won or balance < WIN_TARGET_BALANCE:
+        return False
+    game_won = True
+    close_shop()
+    print(
+        f"GOAL REACHED: ${balance:.2f} is at least "
+        f"${WIN_TARGET_BALANCE:.2f}. You win!"
+    )
+    print("Start a new game from Settings to play again.")
+    return True
+
+
 def reset_game():
     """Start a fresh business in the current process."""
     global balance, cart, inventory, made_juices, juice_prices
     global staff_list, customer_list, month, turns_left_in_month, tax_rate
-    global customer_arrival_in, shop_open, game_over
+    global customer_arrival_in, shop_open, game_over, game_won
+    global unlocked_juices, staff_supply_budget, auto_supply_spent
     global staff_earnings_since_payroll, monthly_revenue, monthly_ingredient_spend
 
     balance = STARTING_BALANCE
@@ -422,6 +455,10 @@ def reset_game():
     customer_arrival_in = random.randint(CUSTOMER_ARRIVAL_MIN, CUSTOMER_ARRIVAL_MAX)
     shop_open = True
     game_over = False
+    game_won = False
+    unlocked_juices = list(STARTING_UNLOCKED_JUICES)
+    staff_supply_budget = DEFAULT_STAFF_SUPPLY_BUDGET
+    auto_supply_spent = 0.0
     staff_earnings_since_payroll = 0.0
     monthly_revenue = 0.0
     monthly_ingredient_spend = 0.0
@@ -448,19 +485,87 @@ def make_random_name():
     return random.choice(names)
 
 
+def get_customer_patience_bonus(satisfaction):
+    clamped = max(
+        CUSTOMER_MIN_SATISFACTION,
+        min(CUSTOMER_MAX_SATISFACTION, int(satisfaction)),
+    )
+    return (
+        clamped - CUSTOMER_MIN_SATISFACTION
+    ) // CUSTOMER_PATIENCE_BONUS_DIVISOR
+
+
+def get_customer_max_price(customer):
+    juice_name = customer.order.get("juice")
+    default_price = DEFAULT_JUICE_PRICES.get(juice_name)
+    if default_price is None:
+        return 0.0
+    satisfaction = max(
+        CUSTOMER_MIN_SATISFACTION,
+        min(CUSTOMER_MAX_SATISFACTION, int(customer.satisfaction)),
+    )
+    multiplier = 1.0 + satisfaction / CUSTOMER_PRICE_WILLINGNESS_DIVISOR
+    return round(default_price * multiplier, 2)
+
+
+def customer_accepts_price(customer):
+    juice_name = customer.order.get("juice")
+    current_price = juice_prices.get(juice_name)
+    if current_price is None:
+        return False
+    return current_price <= get_customer_max_price(customer) + 1e-9
+
+
+def unlock_juice(juice_name):
+    if juice_name not in juice_recipes:
+        return False
+    if juice_name in unlocked_juices:
+        return False
+    unlocked_juices.append(juice_name)
+    return True
+
+
+def get_customer_order_juices():
+    available = [
+        juice_name
+        for juice_name in unlocked_juices
+        if juice_name in juice_recipes
+    ]
+    return available or list(STARTING_UNLOCKED_JUICES)
+
+
+def get_customer_order_weights():
+    # Recipes unlocked earlier stay more likely, so early juices anchor demand.
+    juices = get_customer_order_juices()
+    return list(range(len(juices), 0, -1))
+
+
+def choose_customer_order_juice():
+    juices = get_customer_order_juices()
+    weights = get_customer_order_weights()
+    return random.choices(juices, weights=weights, k=1)[0]
+
+
 # Generate a customer with a random name and satisfaction level.
 def generate_random_customer():
     name = make_random_name()
     if name is None:
         return None
 
-    juice_name = random.choice(list(juice_recipes))
+    juice_name = choose_customer_order_juice()
     quantity = random.randint(CUSTOMER_MIN_ORDER, CUSTOMER_MAX_ORDER)
+    satisfaction = random.randint(
+        CUSTOMER_MIN_SATISFACTION, CUSTOMER_MAX_SATISFACTION
+    )
+    patience = (
+        random.randint(CUSTOMER_MIN_PATIENCE, CUSTOMER_MAX_PATIENCE)
+        + get_customer_patience_bonus(satisfaction)
+    )
     customer = Customer(
         name,
-        satisfaction=random.randint(60, 100),
+        satisfaction=satisfaction,
         order={"juice": juice_name, "quantity": quantity},
-        patience=random.randint(CUSTOMER_MIN_PATIENCE, CUSTOMER_MAX_PATIENCE),
+        patience=patience,
     )
     customer_list.append(customer)
     return customer
@@ -500,6 +605,7 @@ def craft_juice(juice_name, quantity):
         for _ in range(amount * quantity):
             inventory.remove(ingredient)
     made_juices[juice_name] += quantity
+    unlock_juice(juice_name)
     return True
 
 
@@ -514,6 +620,8 @@ def fill_customer_order(customer_index):
     order = customer.order
     juice_name = order["juice"]
     quantity = order["quantity"]
+    if not customer_accepts_price(customer):
+        return None
     if made_juices.get(juice_name, 0) < quantity:
         return None
 
@@ -523,17 +631,61 @@ def fill_customer_order(customer_index):
     balance += earnings
     monthly_revenue += earnings
     customer_list.pop(customer_index)
+    check_win_condition()
     return earnings
+
+
+def get_remaining_supply_budget():
+    return max(0.0, staff_supply_budget - auto_supply_spent)
+
+
+def auto_buy_for_customer(chef, customer, missing_juice):
+    global balance, monthly_ingredient_spend, auto_supply_spent
+
+    request = build_purchase_request(customer, missing_juice)
+    if request is None:
+        return False
+    signature = get_purchase_request_signature(request)
+    if signature == chef.denied_request_signature:
+        return False
+
+    cost = float(request["cost"])
+    if cost > balance or cost > get_remaining_supply_budget() + 1e-9:
+        return False
+
+    for ingredient, amount in request["ingredients"].items():
+        inventory.extend([str(ingredient)] * int(amount))
+    balance -= cost
+    monthly_ingredient_spend += cost
+    auto_supply_spent += cost
+    if (
+        chef.pending_request
+        and chef.pending_request.get("signature") == signature
+    ):
+        chef.pending_request = None
+    chef.log_activity(
+        f"Auto-bought {request['description']} for ${cost:.2f}."
+    )
+    print(
+        f"Chef {chef.return_name()} auto-bought "
+        f"{request['description']} for ${cost:.2f}."
+    )
+    return True
 
 
 # A chef prepares stock for the first waiting order it can supply.
 def chef_prepare_one(chef):
     for customer in customer_list:
+        if not customer_accepts_price(customer):
+            continue
         order = customer.order
         juice_name = order["juice"]
         missing = order["quantity"] - made_juices.get(juice_name, 0)
         if missing <= 0:
             continue
+        if not can_craft(juice_name, missing):
+            if not auto_buy_for_customer(chef, customer, missing):
+                continue
         if craft_juice(juice_name, missing):
             chef.log_activity(
                 f"Prepared {missing} {juice_name} for {customer.return_name()}."
@@ -552,6 +704,8 @@ def cashier_serve_one(cashier):
 
     for index, customer in enumerate(customer_list):
         order = customer.order
+        if not customer_accepts_price(customer):
+            continue
         if made_juices.get(order["juice"], 0) < order["quantity"]:
             continue
         earnings = fill_customer_order(index)
@@ -611,6 +765,8 @@ def request_supplies_for_chef(chef):
         return False
 
     for customer in customer_list:
+        if not customer_accepts_price(customer):
+            continue
         order = customer.order
         missing_juice = order["quantity"] - made_juices.get(order["juice"], 0)
         if missing_juice <= 0:
@@ -747,21 +903,59 @@ def get_staff_rest_time(staff):
     return rest_time
 
 
+# True when a chef can prepare or auto-buy for at least one waiting order.
+def chef_can_prepare_any_order(chef):
+    for customer in customer_list:
+        if not customer_accepts_price(customer):
+            continue
+        order = customer.order
+        missing = order["quantity"] - made_juices.get(order["juice"], 0)
+        if missing <= 0:
+            continue
+        if can_craft(order["juice"], missing):
+            return True
+        request = build_purchase_request(customer, missing)
+        if request is None:
+            continue
+        if get_purchase_request_signature(request) == chef.denied_request_signature:
+            continue
+        cost = float(request["cost"])
+        if (
+            cost <= balance
+            and cost <= get_remaining_supply_budget() + 1e-9
+        ):
+            return True
+    return False
+
+
 # Every staff member acts once per turn, then rests for its effective rest time.
 def staff_work():
     for staff in list(staff_list):
+        if is_game_finished():
+            break
         if staff.cooldown > 0:
             staff.cooldown -= 1
             if staff.cooldown > 0:
                 continue
 
         if isinstance(staff, Chef):
-            if staff.pending_request:
-                worked = False
-            else:
-                worked = chef_prepare_one(staff)
-                if not worked:
-                    request_supplies_for_chef(staff)
+            orders_per_turn = (
+                EXPERT_CHEF_ORDERS_PER_TURN
+                if staff.level >= 3
+                else 1
+            )
+            worked = False
+            for _ in range(orders_per_turn):
+                if not chef_prepare_one(staff):
+                    break
+                worked = True
+                if is_game_finished():
+                    break
+            # With a monthly auto-supply budget, blocked orders are skipped
+            # automatically. Setting the budget to $0 switches to manual
+            # purchase requests.
+            if not worked and staff_supply_budget <= 0:
+                request_supplies_for_chef(staff)
         elif isinstance(staff, Cashier):
             worked = cashier_serve_one(staff)
         else:
@@ -774,11 +968,18 @@ def staff_work():
 # Explain what a staff member is doing so the player can act on it.
 def get_staff_status(staff):
     if staff.pending_request:
-        request = staff.pending_request
-        return (
-            f"Waiting for approval - {request.get('description', 'supplies')} "
-            f"(${float(request.get('cost', 0.0)):.2f})"
+        can_work_other_order = (
+            isinstance(staff, Chef)
+            and shop_open
+            and staff.cooldown == 0
+            and chef_can_prepare_any_order(staff)
         )
+        if not can_work_other_order:
+            request = staff.pending_request
+            return (
+                f"Waiting for approval - {request.get('description', 'supplies')} "
+                f"(${float(request.get('cost', 0.0)):.2f})"
+            )
 
     if not shop_open:
         return "Idle - shop closed"
@@ -787,12 +988,20 @@ def get_staff_status(staff):
         turn_word = "turn" if staff.cooldown == 1 else "turns"
         return f"Resting ({staff.cooldown} {turn_word})"
 
+    acceptable_customers = [
+        customer
+        for customer in customer_list
+        if customer_accepts_price(customer)
+    ]
+    if customer_list and not acceptable_customers:
+        return "Idle - prices too high for waiting customers"
+
     if isinstance(staff, Chef):
         if not customer_list:
             return "Idle - no orders"
         pending = [
             customer
-            for customer in customer_list
+            for customer in acceptable_customers
             if made_juices.get(customer.order["juice"], 0)
             < customer.order["quantity"]
         ]
@@ -803,6 +1012,20 @@ def get_staff_status(staff):
             missing = order["quantity"] - made_juices.get(order["juice"], 0)
             if can_craft(order["juice"], missing):
                 return "Ready - can prepare juice"
+            missing_request = build_purchase_request(customer, missing)
+            if missing_request is None:
+                continue
+            if (
+                get_purchase_request_signature(missing_request)
+                == staff.denied_request_signature
+            ):
+                continue
+            if (
+                float(missing_request["cost"]) <= balance
+                and float(missing_request["cost"])
+                <= get_remaining_supply_budget() + 1e-9
+            ):
+                return "Ready - can auto-buy supplies"
         return "Blocked - missing ingredients"
 
     if isinstance(staff, Cashier):
@@ -811,7 +1034,7 @@ def get_staff_status(staff):
         if any(
             made_juices.get(customer.order["juice"], 0)
             >= customer.order["quantity"]
-            for customer in customer_list
+            for customer in acceptable_customers
         ):
             return "Ready - can fill an order"
         return "Waiting for juice stock"
@@ -847,11 +1070,13 @@ def expire_impatient_customers():
 
 # Run one turn of the shop, then advance the monthly clock.
 def advance_world():
-    if game_over:
+    if is_game_finished():
         return
 
     if shop_open:
         staff_work()
+        if is_game_finished():
+            return
         generate_customer_at_random_interval()
     # Time does not pause while the shop is closed: waiting customers lose
     # patience, stale requests are dropped, and the month clock keeps running.
@@ -977,6 +1202,10 @@ def save_game(slot_number):
         "customer_arrival_in": customer_arrival_in,
         "shop_open": shop_open,
         "game_over": game_over,
+        "game_won": game_won,
+        "unlocked_juices": unlocked_juices,
+        "staff_supply_budget": staff_supply_budget,
+        "auto_supply_spent": auto_supply_spent,
         "staff_earnings_since_payroll": staff_earnings_since_payroll,
         "monthly_revenue": monthly_revenue,
         "monthly_ingredient_spend": monthly_ingredient_spend,
@@ -996,7 +1225,8 @@ def load_game(slot_number):
     global balance, cart, inventory, made_juices, juice_prices
     global staff_list, customer_list
     global month, turns_left_in_month, tax_rate, customer_arrival_in, shop_open
-    global game_over, staff_earnings_since_payroll
+    global game_over, game_won, unlocked_juices, staff_supply_budget
+    global auto_supply_spent, staff_earnings_since_payroll
     global monthly_revenue, monthly_ingredient_spend
 
     save_path = get_save_path(slot_number)
@@ -1020,7 +1250,12 @@ def load_game(slot_number):
 
         balance = max(0.0, float(save_data["balance"]))
         game_over = bool(save_data.get("game_over", False))
-        shop_open = bool(save_data.get("shop_open", True)) and not game_over
+        game_won = bool(save_data.get("game_won", False)) and not game_over
+        shop_open = (
+            bool(save_data.get("shop_open", True))
+            and not game_over
+            and not game_won
+        )
         cart = list(save_data.get("cart", []))
         inventory = list(save_data.get("inventory", []))
         loaded_made_juices = save_data.get("made_juices", {})
@@ -1030,6 +1265,43 @@ def load_game(slot_number):
             juice_name: int(loaded_made_juices.get(juice_name, 0))
             for juice_name in juice_recipes
         }
+
+        loaded_unlocked = save_data.get("unlocked_juices")
+        if isinstance(loaded_unlocked, list):
+            unlocked_juices = []
+            for juice_name in loaded_unlocked:
+                if (
+                    juice_name in juice_recipes
+                    and juice_name not in unlocked_juices
+                ):
+                    unlocked_juices.append(juice_name)
+            if not unlocked_juices:
+                unlocked_juices = list(STARTING_UNLOCKED_JUICES)
+        else:
+            # Legacy saves had no unlock list: keep recipes they already made.
+            unlocked_juices = list(STARTING_UNLOCKED_JUICES)
+            for juice_name in juice_recipes:
+                if juice_name not in unlocked_juices and made_juices[juice_name] > 0:
+                    unlocked_juices.append(juice_name)
+
+        try:
+            loaded_budget = float(
+                save_data.get("staff_supply_budget", DEFAULT_STAFF_SUPPLY_BUDGET)
+            )
+        except (TypeError, ValueError):
+            loaded_budget = DEFAULT_STAFF_SUPPLY_BUDGET
+        if not math.isfinite(loaded_budget):
+            loaded_budget = DEFAULT_STAFF_SUPPLY_BUDGET
+        staff_supply_budget = max(
+            0.0, min(MAX_STAFF_SUPPLY_BUDGET, round(loaded_budget, 2))
+        )
+        try:
+            loaded_auto_spent = float(save_data.get("auto_supply_spent", 0.0))
+        except (TypeError, ValueError):
+            loaded_auto_spent = 0.0
+        if not math.isfinite(loaded_auto_spent):
+            loaded_auto_spent = 0.0
+        auto_supply_spent = max(0.0, round(loaded_auto_spent, 2))
         loaded_juice_prices = save_data.get("juice_prices", {})
         if not isinstance(loaded_juice_prices, dict):
             loaded_juice_prices = {}
@@ -1201,6 +1473,31 @@ def get_staff_hourly_cost(message, minimum):
         return round(hourly_cost, 2)
 
 
+def get_supply_budget(message):
+    while True:
+        value = prompt(message).strip()
+        if is_exit_response(value):
+            return EXIT_PROMPT
+        try:
+            budget = float(value)
+        except ValueError:
+            print("Please enter a valid budget.")
+            continue
+        if not math.isfinite(budget):
+            print("Please enter a finite budget.")
+            continue
+        if budget < 0:
+            print("Budget cannot be negative.")
+            continue
+        if budget > MAX_STAFF_SUPPLY_BUDGET:
+            print(
+                f"Budget cannot be more than "
+                f"${MAX_STAFF_SUPPLY_BUDGET:.2f}."
+            )
+            continue
+        return round(budget, 2)
+
+
 def get_cart_total():
     return sum(shop_items[item] for item in cart)
 
@@ -1236,6 +1533,8 @@ def print_status_bar():
     ]
     if game_over:
         parts.append("BANKRUPT")
+    if game_won:
+        parts.append("GOAL REACHED")
     if staff_list:
         parts.append(f"Staff {get_staff_summary()}")
     parts.append(f"Customers {len(customer_list)}")
@@ -1251,13 +1550,24 @@ def show_main_menu():
     print(f"Your balance is: ${balance:.2f}")
     print(f"Shop Status: {'OPEN' if shop_is_open() else 'CLOSED'}")
     print(f"Month: {month} ({turns_left_in_month} of {TURNS_PER_MONTH} turns left)")
+    print(f"Goal: reach ${WIN_TARGET_BALANCE:.2f} (balance ${balance:.2f})")
     print(f"Tax rate: {tax_rate * 100:.2f}% (max {MAX_TAX_RATE * 100:.2f}%)")
     print(
         f"Month so far: Revenue ${monthly_revenue:.2f} | "
         f"Ingredients ${monthly_ingredient_spend:.2f}"
     )
+    print(
+        f"Unlocked juices: "
+        f"{', '.join(juice.title() for juice in get_customer_order_juices())}"
+    )
+    print(
+        f"Auto-supply budget: ${auto_supply_spent:.2f}/"
+        f"${staff_supply_budget:.2f} used this month"
+    )
     if game_over:
         print("Status: BANKRUPT - start a new game from Settings.")
+    if game_won:
+        print("Status: GOAL REACHED - start a new game from Settings to play again.")
 
     if inventory:
         print("\nIngredients")
@@ -1474,6 +1784,7 @@ def make_juice():
                     juice_recipes[selected_juice], amount, inventory
                 )
                 made_juices[selected_juice] += amount # type: ignore
+                unlock_juice(selected_juice)
                 print(f"Made {amount} {selected_juice}(s)!")
                 break
 
@@ -1577,6 +1888,7 @@ def sell_juice():
                 f"(50% of retail; no cashier boost). "
                 f"Your new balance is ${balance:.2f}."
             )
+            check_win_condition()
             print("Wholesale sale ends the turn; returning to the main menu.")
             press_enter()
             break
@@ -1621,6 +1933,20 @@ def sell_juice():
             )
             if unit_profit <= 0:
                 print("Warning: this price does not cover ingredient costs.")
+            highest_willingness = round(
+                DEFAULT_JUICE_PRICES[selected_juice]
+                * (1 + CUSTOMER_MAX_SATISFACTION / CUSTOMER_PRICE_WILLINGNESS_DIVISOR),
+                2,
+            )
+            print(
+                f"Customers will pay up to ${highest_willingness:.2f} "
+                f"for {selected_juice}."
+            )
+            if new_price > highest_willingness:
+                print(
+                    "Warning: no customer will pay this price. "
+                    "Lower it to make sales."
+                )
             press_enter()
 
         elif selection == "3":
@@ -1681,6 +2007,10 @@ def print_staff_roster():
 def print_staff_overall_status():
     print("Staff Status - Overall")
     print("-" * 30)
+    print(
+        f"Auto-supply budget: ${auto_supply_spent:.2f}/"
+        f"${staff_supply_budget:.2f} used this month"
+    )
     if not staff_list:
         print("No staff hired.")
         return
@@ -1709,6 +2039,15 @@ def print_staff_employee_status(staff):
     print(f"Hourly cost: ${staff['hourly_cost']:.2f}")
     print(f"Hourly worth: ${staff['hourly_worth']:.2f}")
     print(f"Net worth: ${calculate_staff_net_worth(staff):.2f}/month")
+    if isinstance(staff, Chef):
+        orders_per_turn = (
+            EXPERT_CHEF_ORDERS_PER_TURN if staff.level >= 3 else 1
+        )
+        print(f"Orders per turn: {orders_per_turn}")
+        print(
+            f"Auto-supply budget: ${auto_supply_spent:.2f}/"
+            f"${staff_supply_budget:.2f} used this month"
+        )
 
     request = staff.pending_request
     if request:
@@ -1801,6 +2140,10 @@ def staff_status_tab():
         print("2. Employee Detail")
         print("3. Review Purchase Requests")
         print("4. Back")
+        print(
+            f"Auto-supply budget: ${auto_supply_spent:.2f}/"
+            f"${staff_supply_budget:.2f} used this month"
+        )
 
         choice = prompt("> ").strip()
         if is_exit_response(choice) or choice == "4":
@@ -1845,7 +2188,7 @@ def staff_status_tab():
 
 # Edit, hire, and fire staff.
 def staff_tab():
-    global balance
+    global balance, staff_supply_budget
 
     print("You selected Staff.")
     while True:
@@ -1858,13 +2201,37 @@ def staff_tab():
             "3. Fire Staff\n"
             "4. View Staff\n"
             "5. Staff Status\n"
-            "6. Exit\n> "
+            "6. Set Auto-Supply Budget\n"
+            "7. Exit\n> "
         ).strip()
 
         if is_exit_response(selection):
             print("Returning to the main menu.")
             press_enter()
             break
+
+        if selection == "6":
+            print(
+                f"Auto-supply budget: ${auto_supply_spent:.2f}/"
+                f"${staff_supply_budget:.2f} used this month."
+            )
+            print(
+                "Chefs auto-buy missing ingredients up to this monthly budget. "
+                "Set it to $0 for manual purchase requests."
+            )
+            new_budget = get_supply_budget(
+                "Enter the monthly auto-supply budget: $"
+            )
+            if is_exit_response(new_budget):
+                print("Cancelled budget change.")
+            else:
+                staff_supply_budget = new_budget # type: ignore
+                print(
+                    f"Auto-supply budget set to ${staff_supply_budget:.2f}. "
+                    f"Spent so far this month: ${auto_supply_spent:.2f}."
+                )
+            press_enter()
+            continue
 
         if selection == "1":
             print("Available Staff Roles:")
@@ -1979,7 +2346,7 @@ def staff_tab():
 
         elif selection == "5":
             staff_status_tab()
-        elif selection == "6":
+        elif selection == "7":
             print("Returning to the main menu.")
             press_enter()
             break
@@ -2012,10 +2379,17 @@ def customer_tab():
                 print("Customers:")
                 for index, customer in enumerate(customer_list, start=1):
                     order = customer.order
+                    max_price = get_customer_max_price(customer)
+                    price_note = (
+                        ""
+                        if customer_accepts_price(customer)
+                        else " - current price is too high"
+                    )
                     print(
                         f"{index}. {customer.return_name()} - "
                         f"Satisfaction: {customer.satisfaction}% - "
                         f"Patience: {customer.patience} turns - "
+                        f"Will pay up to ${max_price:.2f}{price_note} - "
                         f"Order: {order['quantity']} {order['juice'].title()}"
                     )
             press_enter()
@@ -2029,9 +2403,14 @@ def customer_tab():
             print("Customer Orders:")
             for index, customer in enumerate(customer_list, start=1):
                 order = customer.order
+                price_note = (
+                    ""
+                    if customer_accepts_price(customer)
+                    else f" - will pay up to ${get_customer_max_price(customer):.2f}"
+                )
                 print(
                     f"{index}. {customer.return_name()} - "
-                    f"{order['quantity']} {order['juice'].title()}"
+                    f"{order['quantity']} {order['juice'].title()}{price_note}"
                 )
 
             choice = prompt("Choose a customer order: ").strip()
@@ -2043,19 +2422,27 @@ def customer_tab():
             customer_index = int(choice) - 1
             customer = customer_list[customer_index]
             order = customer.order
-            earnings = fill_customer_order(customer_index)
-            if earnings is None:
+            if not customer_accepts_price(customer):
                 print(
-                    f"Not enough {order['juice'].title()} in stock. "
-                    f"Need {order['quantity']}, "
-                    f"have {made_juices.get(order['juice'], 0)}."
+                    f"{customer.return_name()} will pay up to "
+                    f"${get_customer_max_price(customer):.2f} for "
+                    f"{order['juice']}, but the current price is "
+                    f"${juice_prices[order['juice']]:.2f}."
                 )
             else:
-                print(
-                    f"Filled {customer.return_name()}'s order for "
-                    f"{order['quantity']} {order['juice'].title()} "
-                    f"and earned ${earnings:.2f}."
-                )
+                earnings = fill_customer_order(customer_index)
+                if earnings is None:
+                    print(
+                        f"Not enough {order['juice'].title()} in stock. "
+                        f"Need {order['quantity']}, "
+                        f"have {made_juices.get(order['juice'], 0)}."
+                    )
+                else:
+                    print(
+                        f"Filled {customer.return_name()}'s order for "
+                        f"{order['quantity']} {order['juice'].title()} "
+                        f"and earned ${earnings:.2f}."
+                    )
             press_enter()
 
         elif selection == "3":
@@ -2089,6 +2476,7 @@ def generate_customer_at_random_interval():
         print(
             f"A customer arrived: {customer.return_name()} - "
             f"Satisfaction: {customer.satisfaction}% - "
+            f"Will pay up to ${get_customer_max_price(customer):.2f} - "
             f"Orders {order['quantity']} {order['juice'].title()}"
         )
         press_enter()
@@ -2098,10 +2486,14 @@ def generate_customer_at_random_interval():
 def advance_month():
     global balance, month, turns_left_in_month, tax_rate
     global staff_earnings_since_payroll, monthly_revenue, monthly_ingredient_spend
-    global game_over
+    global auto_supply_spent, game_over
 
     if game_over:
         print("The business is bankrupt. Start a new game from Settings.")
+        press_enter()
+        return
+    if game_won:
+        print("Goal already reached. Start a new game from Settings.")
         press_enter()
         return
 
@@ -2127,9 +2519,11 @@ def advance_month():
     print(f"Staff net: {staff_net_sign}${abs(staff_net):.2f}")
     print(f"Taxes: ${taxes:.2f}")
     print(f"Total expenses: ${total_expenses:.2f}")
+    print(f"Auto-supply spent: ${auto_supply_spent:.2f}")
     staff_earnings_since_payroll = 0.0
     monthly_revenue = 0.0
     monthly_ingredient_spend = 0.0
+    auto_supply_spent = 0.0
 
     if total_expenses > balance:
         balance = 0.0
@@ -2169,11 +2563,15 @@ def settings_tab():
         print(f"Tax rate: {tax_rate * 100:.2f}% (max {MAX_TAX_RATE * 100:.2f}%)")
         print(
             f"Month so far: Revenue ${monthly_revenue:.2f} | "
-            f"Ingredients ${monthly_ingredient_spend:.2f}"
+            f"Ingredients ${monthly_ingredient_spend:.2f} | "
+            f"Auto-supply ${auto_supply_spent:.2f}/${staff_supply_budget:.2f}"
         )
+        print(f"Goal: reach ${WIN_TARGET_BALANCE:.2f} (balance ${balance:.2f})")
         print(f"Shop open: {'Yes' if shop_is_open() else 'No'}")
         if game_over:
             print("Status: BANKRUPT - start a new game.")
+        if game_won:
+            print("Status: GOAL REACHED - start a new game to play again.")
         selection = prompt(
             "Select an option:\n"
             "1. End Month Early\n"
@@ -2193,6 +2591,8 @@ def settings_tab():
         elif selection == "2":
             if open_shop():
                 print("The shop is now open.")
+            elif game_won:
+                print("Goal already reached. Start a new game instead.")
             else:
                 print(
                     "The business is bankrupt. Start a new game instead."
@@ -2237,6 +2637,20 @@ def help_tab():
     print(f"Tax rate: {tax_rate * 100:.2f}% (max {MAX_TAX_RATE * 100:.2f}%)")
     print("Tax is charged on monthly profit (revenue - ingredients - wages).")
     print("Wholesale sells stock at 50% of retail while the shop is open.")
+    print(
+        f"Goal: reach ${WIN_TARGET_BALANCE:.2f} in balance "
+        f"(currently ${balance:.2f})."
+    )
+    print(
+        f"Unlocked customer juices: "
+        f"{', '.join(juice.title() for juice in get_customer_order_juices())}"
+    )
+    print("Crafting a juice unlocks it for customer orders; earlier recipes stay")
+    print("more common. Satisfaction raises patience and willingness to pay.")
+    print(
+        f"Auto-supply budget: ${auto_supply_spent:.2f}/"
+        f"${staff_supply_budget:.2f} used this month ($0 = manual requests)."
+    )
 
     print("\nFruit Market & Inventory")
     print("-" * 64)
@@ -2273,22 +2687,35 @@ def help_tab():
         salary = details["hourly_cost"] * STAFF_HOURS_PER_MONTH
         salary_text = f"${salary:.2f}"
         initial_text = f"${details['initial_cost']:.2f}"
+        if role == "Expert Chef":
+            note = f" ({EXPERT_CHEF_ORDERS_PER_TURN} orders/turn)"
+        else:
+            note = ""
         print(
             f"{role:<18} Salary {salary_text:>8}/month  "
-            f"Initial {initial_text:>7}"
+            f"Initial {initial_text:>7}{note}"
         )
     pending_requests = sum(1 for staff in staff_list if staff.pending_request)
     print(f"Hired: {len(staff_list)} ({get_staff_summary()})")
     print(f"Pending staff purchase requests: {pending_requests}")
     print("Staff pay cannot be cut below the base salary shown above.")
+    print(
+        "Customers will not pay above their willingness; adjust prices or "
+        "wait for higher-satisfaction customers."
+    )
 
     print("\nQuick Guide")
     print("-" * 64)
     print("SuperCart buys fruit. Make Juice turns fruit into stock.")
     print("Sell sets prices or sells stock wholesale at 50% while open.")
     print("Staff automates chef/cashier work; pay must stay at or above base.")
+    print(
+        "Chefs auto-buy within the budget and skip blocked orders; set it to "
+        "$0 to use Approve/Deny purchase requests."
+    )
     print("Each action uses a turn; 30 turns make a month.")
     print("Settings ends the month early, opens/closes the shop, or restarts.")
+    print(f"Goal: reach ${WIN_TARGET_BALANCE:.2f} in balance to win the run.")
     print(f"Customers waiting: {len(customer_list)}")
     press_enter()
 
