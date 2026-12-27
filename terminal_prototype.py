@@ -206,6 +206,7 @@ class Staff(Person):
             "hourly_worth": self.hourly_worth,
             "initial_cost": self.initial_cost,
             "salary": self.salary,
+            "cooldown": self.cooldown,
             "activity_log": self.activity_log,
             "pending_request": self.pending_request,
             "denied_request_signature": self.denied_request_signature,
@@ -253,6 +254,11 @@ class Staff(Person):
         # bypass the minimum wage.
         staff.salary = calculate_staff_salary(staff)
         staff.wait_time = int(data.get("wait_time", staff.wait_time))
+        try:
+            loaded_cooldown = int(data.get("cooldown", 0))
+        except (TypeError, ValueError, OverflowError):
+            loaded_cooldown = 0
+        staff.cooldown = max(0, loaded_cooldown)
 
         loaded_log = data.get("activity_log", [])
         if isinstance(loaded_log, list):
@@ -418,6 +424,14 @@ def is_game_finished():
     return game_over or game_won
 
 
+def block_if_game_finished():
+    if not is_game_finished():
+        return False
+    print("The game is over. Start a new game from Settings.")
+    press_enter()
+    return True
+
+
 def check_win_condition():
     global game_won
 
@@ -525,10 +539,11 @@ def unlock_juice(juice_name):
     return True
 
 
-def get_customer_order_juices():
+def get_customer_order_juices(unlocked=None):
+    source = unlocked_juices if unlocked is None else unlocked
     available = [
         juice_name
-        for juice_name in unlocked_juices
+        for juice_name in source
         if juice_name in juice_recipes
     ]
     return available or list(STARTING_UNLOCKED_JUICES)
@@ -540,9 +555,9 @@ def get_customer_order_weights():
     return list(range(len(juices), 0, -1))
 
 
-def choose_customer_order_juice():
-    juices = get_customer_order_juices()
-    weights = get_customer_order_weights()
+def choose_customer_order_juice(unlocked=None):
+    juices = get_customer_order_juices(unlocked)
+    weights = list(range(len(juices), 0, -1))
     return random.choices(juices, weights=weights, k=1)[0]
 
 
@@ -613,6 +628,8 @@ def craft_juice(juice_name, quantity):
 def fill_customer_order(customer_index):
     global balance, monthly_revenue
 
+    if is_game_finished() or not shop_open:
+        return None
     if not 0 <= customer_index < len(customer_list):
         return None
 
@@ -930,13 +947,22 @@ def chef_can_prepare_any_order(chef):
 
 # Every staff member acts once per turn, then rests for its effective rest time.
 def staff_work():
-    for staff in list(staff_list):
+    ordered_staff = sorted(
+        list(staff_list),
+        key=lambda staff: (
+            0
+            if isinstance(staff, Chef)
+            else 1
+            if isinstance(staff, Cashier)
+            else 2
+        ),
+    )
+    for staff in ordered_staff:
         if is_game_finished():
             break
         if staff.cooldown > 0:
             staff.cooldown -= 1
-            if staff.cooldown > 0:
-                continue
+            continue
 
         if isinstance(staff, Chef):
             orders_per_turn = (
@@ -1248,73 +1274,86 @@ def load_game(slot_number):
                 f"supports version {SAVE_VERSION}. Loading anyway."
             )
 
-        balance = max(0.0, float(save_data["balance"]))
-        game_over = bool(save_data.get("game_over", False))
-        game_won = bool(save_data.get("game_won", False)) and not game_over
-        shop_open = (
-            bool(save_data.get("shop_open", True))
-            and not game_over
-            and not game_won
+        loaded_balance = max(0.0, float(save_data["balance"]))
+        loaded_game_over = bool(save_data.get("game_over", False))
+        loaded_game_won = (
+            bool(save_data.get("game_won", False)) and not loaded_game_over
         )
-        cart = list(save_data.get("cart", []))
-        inventory = list(save_data.get("inventory", []))
-        loaded_made_juices = save_data.get("made_juices", {})
-        if not isinstance(loaded_made_juices, dict):
-            loaded_made_juices = {}
-        made_juices = {
-            juice_name: int(loaded_made_juices.get(juice_name, 0))
+        loaded_shop_open = (
+            bool(save_data.get("shop_open", True))
+            and not loaded_game_over
+            and not loaded_game_won
+        )
+        loaded_cart = list(save_data.get("cart", []))
+        loaded_inventory = list(save_data.get("inventory", []))
+        raw_made_juices = save_data.get("made_juices", {})
+        if not isinstance(raw_made_juices, dict):
+            raw_made_juices = {}
+        loaded_made_juices = {
+            juice_name: int(raw_made_juices.get(juice_name, 0))
             for juice_name in juice_recipes
         }
 
-        loaded_unlocked = save_data.get("unlocked_juices")
-        if isinstance(loaded_unlocked, list):
-            unlocked_juices = []
-            for juice_name in loaded_unlocked:
+        raw_unlocked = save_data.get("unlocked_juices")
+        if isinstance(raw_unlocked, list):
+            loaded_unlocked = []
+            for juice_name in raw_unlocked:
                 if (
                     juice_name in juice_recipes
-                    and juice_name not in unlocked_juices
+                    and juice_name not in loaded_unlocked
                 ):
-                    unlocked_juices.append(juice_name)
-            if not unlocked_juices:
-                unlocked_juices = list(STARTING_UNLOCKED_JUICES)
+                    loaded_unlocked.append(juice_name)
+            if not loaded_unlocked:
+                loaded_unlocked = list(STARTING_UNLOCKED_JUICES)
         else:
             # Legacy saves had no unlock list: keep recipes they already made.
-            unlocked_juices = list(STARTING_UNLOCKED_JUICES)
+            loaded_unlocked = list(STARTING_UNLOCKED_JUICES)
             for juice_name in juice_recipes:
-                if juice_name not in unlocked_juices and made_juices[juice_name] > 0:
-                    unlocked_juices.append(juice_name)
+                if (
+                    juice_name not in loaded_unlocked
+                    and loaded_made_juices[juice_name] > 0
+                ):
+                    loaded_unlocked.append(juice_name)
 
+        # v5 introduced auto-supply. Older saves used manual purchase requests,
+        # so keep them in manual mode instead of silently auto-spending.
+        default_budget = (
+            DEFAULT_STAFF_SUPPLY_BUDGET if version >= SAVE_VERSION else 0.0
+        )
         try:
             loaded_budget = float(
-                save_data.get("staff_supply_budget", DEFAULT_STAFF_SUPPLY_BUDGET)
+                save_data.get("staff_supply_budget", default_budget)
             )
         except (TypeError, ValueError):
-            loaded_budget = DEFAULT_STAFF_SUPPLY_BUDGET
+            loaded_budget = default_budget
         if not math.isfinite(loaded_budget):
-            loaded_budget = DEFAULT_STAFF_SUPPLY_BUDGET
-        staff_supply_budget = max(
+            loaded_budget = default_budget
+        loaded_staff_supply_budget = max(
             0.0, min(MAX_STAFF_SUPPLY_BUDGET, round(loaded_budget, 2))
         )
+
         try:
             loaded_auto_spent = float(save_data.get("auto_supply_spent", 0.0))
         except (TypeError, ValueError):
             loaded_auto_spent = 0.0
         if not math.isfinite(loaded_auto_spent):
             loaded_auto_spent = 0.0
-        auto_supply_spent = max(0.0, round(loaded_auto_spent, 2))
-        loaded_juice_prices = save_data.get("juice_prices", {})
-        if not isinstance(loaded_juice_prices, dict):
-            loaded_juice_prices = {}
+        loaded_auto_supply_spent = max(0.0, round(loaded_auto_spent, 2))
+
+        raw_prices = save_data.get("juice_prices", {})
+        if not isinstance(raw_prices, dict):
+            raw_prices = {}
+        loaded_juice_prices = {}
         for juice_name in juice_recipes:
             default_price = DEFAULT_JUICE_PRICES[juice_name]
-            raw_price = loaded_juice_prices.get(juice_name, default_price)
+            raw_price = raw_prices.get(juice_name, default_price)
             try:
                 price = float(raw_price)
             except (TypeError, ValueError):
                 price = default_price
             if not math.isfinite(price):
                 price = default_price
-            juice_prices[juice_name] = round(
+            loaded_juice_prices[juice_name] = round(
                 max(
                     MIN_JUICE_PRICE,
                     min(get_max_juice_price(juice_name), price),
@@ -1322,59 +1361,102 @@ def load_game(slot_number):
                 2,
             )
 
-        loaded_staff = save_data.get("staff_list", [])
-        if not isinstance(loaded_staff, list):
-            loaded_staff = []
-        staff_list = [
+        raw_staff = save_data.get("staff_list", [])
+        if not isinstance(raw_staff, list):
+            raw_staff = []
+        loaded_staff = [
             Staff.from_dict(staff_data)
             if isinstance(staff_data, dict)
             else Staff.from_dict({"name": str(staff_data)})
-            for staff_data in loaded_staff
+            for staff_data in raw_staff
         ]
 
-        loaded_customers = save_data.get("customer_list", [])
-        if not isinstance(loaded_customers, list):
-            loaded_customers = []
-        customer_list = [
-            Customer.from_dict(customer_data)
-            if isinstance(customer_data, dict)
-            else Customer.from_dict({"name": str(customer_data)})
-            for customer_data in loaded_customers
-        ]
+        raw_customers = save_data.get("customer_list", [])
+        if not isinstance(raw_customers, list):
+            raw_customers = []
+        loaded_customers = []
+        for customer_data in raw_customers:
+            normalized_customer = (
+                dict(customer_data)
+                if isinstance(customer_data, dict)
+                else {"name": str(customer_data)}
+            )
+            if not normalized_customer.get("order"):
+                normalized_customer["order"] = {
+                    "juice": choose_customer_order_juice(loaded_unlocked),
+                    "quantity": random.randint(
+                        CUSTOMER_MIN_ORDER, CUSTOMER_MAX_ORDER
+                    ),
+                }
+            loaded_customers.append(Customer.from_dict(normalized_customer))
 
-        month = int(save_data.get("month", 1))
-        turns_left_in_month = max(
+        loaded_month = int(save_data.get("month", 1))
+        loaded_turns_left = max(
             1,
             min(
                 TURNS_PER_MONTH,
                 int(save_data.get("turns_left_in_month", TURNS_PER_MONTH)),
             ),
         )
-        tax_rate = min(
+        loaded_tax_rate = min(
             MAX_TAX_RATE,
             max(0.0, float(save_data.get("tax_rate", INITIAL_TAX_RATE))),
         )
-        customer_arrival_in = int(
+        loaded_customer_arrival_in = int(
             save_data.get(
                 "customer_arrival_in",
                 random.randint(CUSTOMER_ARRIVAL_MIN, CUSTOMER_ARRIVAL_MAX),
             )
         )
-        staff_earnings_since_payroll = max(
+        loaded_staff_earnings = max(
             0.0, float(save_data.get("staff_earnings_since_payroll", 0.0))
         )
-        monthly_revenue = max(0.0, float(save_data.get("monthly_revenue", 0.0)))
-        monthly_ingredient_spend = max(
+        loaded_monthly_revenue = max(
+            0.0, float(save_data.get("monthly_revenue", 0.0))
+        )
+        loaded_monthly_ingredient_spend = max(
             0.0, float(save_data.get("monthly_ingredient_spend", 0.0))
         )
-        if not math.isfinite(monthly_revenue):
-            monthly_revenue = 0.0
-        if not math.isfinite(monthly_ingredient_spend):
-            monthly_ingredient_spend = 0.0
-        if not math.isfinite(staff_earnings_since_payroll):
-            staff_earnings_since_payroll = 0.0
+        if not math.isfinite(loaded_monthly_revenue):
+            loaded_monthly_revenue = 0.0
+        if not math.isfinite(loaded_monthly_ingredient_spend):
+            loaded_monthly_ingredient_spend = 0.0
+        if not math.isfinite(loaded_staff_earnings):
+            loaded_staff_earnings = 0.0
+
+        # Commit only after every field has been parsed and validated.
+        balance = loaded_balance
+        cart = loaded_cart
+        inventory = loaded_inventory
+        made_juices = loaded_made_juices
+        juice_prices.clear()
+        juice_prices.update(loaded_juice_prices)
+        staff_list = loaded_staff
+        customer_list = loaded_customers
+        month = loaded_month
+        turns_left_in_month = loaded_turns_left
+        tax_rate = loaded_tax_rate
+        customer_arrival_in = loaded_customer_arrival_in
+        shop_open = loaded_shop_open
+        game_over = loaded_game_over
+        game_won = loaded_game_won
+        unlocked_juices = loaded_unlocked
+        staff_supply_budget = loaded_staff_supply_budget
+        auto_supply_spent = loaded_auto_supply_spent
+        staff_earnings_since_payroll = loaded_staff_earnings
+        monthly_revenue = loaded_monthly_revenue
+        monthly_ingredient_spend = loaded_monthly_ingredient_spend
+
+        check_win_condition()
         return True
-    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+    except (
+        OSError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+    ) as error:
         print(f"Could not load save: {error}")
         return False
 
@@ -1693,6 +1775,8 @@ def buy_items():
 
 # Display and manage the SuperCart menu.
 def supercart():
+    if block_if_game_finished():
+        return
     print("You selected SuperCart.")
 
     while True:
@@ -1722,6 +1806,8 @@ def supercart():
 
 # Display recipes and let the player make juice.
 def make_juice():
+    if block_if_game_finished():
+        return
     print("You selected Make Juice.")
 
     while True:
@@ -1805,6 +1891,8 @@ def make_juice():
 def sell_juice():
     global balance, monthly_revenue
 
+    if block_if_game_finished():
+        return
     print("You selected Sell.")
     while True:
         clear()
@@ -2190,6 +2278,8 @@ def staff_status_tab():
 def staff_tab():
     global balance, staff_supply_budget
 
+    if block_if_game_finished():
+        return
     print("You selected Staff.")
     while True:
         clear()
@@ -2358,6 +2448,8 @@ def staff_tab():
 # Generate and display customers.
 # Show customers generated automatically by the game.
 def customer_tab():
+    if block_if_game_finished():
+        return
     print("You selected Customers.")
     while True:
         clear()
@@ -2395,6 +2487,13 @@ def customer_tab():
             press_enter()
 
         elif selection == "2":
+            if not shop_open:
+                print(
+                    "The shop is closed. Open it in Settings before filling "
+                    "orders."
+                )
+                press_enter()
+                continue
             if not customer_list:
                 print("No customers have orders to fill.")
                 press_enter()
