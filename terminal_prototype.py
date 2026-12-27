@@ -272,8 +272,14 @@ class Staff(Person):
             and isinstance(loaded_request.get("ingredients"), dict)
             and "description" in loaded_request
             and "cost" in loaded_request
+            and "customer_name" in loaded_request
+            and "juice" in loaded_request
+            and "juice_quantity" in loaded_request
         ):
-            staff.pending_request = loaded_request
+            staff.pending_request = dict(loaded_request)
+            staff.pending_request["signature"] = get_purchase_request_signature(
+                staff.pending_request
+            )
 
         denied_signature = data.get("denied_request_signature")
         if isinstance(denied_signature, str) and denied_signature:
@@ -860,7 +866,10 @@ def deny_staff_request(staff):
         print(f"{staff.return_name()} has no pending purchase request.")
         return False
 
-    staff.denied_request_signature = request.get("signature")
+    denied_signature = request.get("signature")
+    if not isinstance(denied_signature, str) or not denied_signature:
+        denied_signature = get_purchase_request_signature(request)
+    staff.denied_request_signature = denied_signature
     staff.log_activity(
         f"Manager denied {request['description']} for ${request['cost']:.2f}."
     )
@@ -1274,7 +1283,10 @@ def load_game(slot_number):
                 f"supports version {SAVE_VERSION}. Loading anyway."
             )
 
-        loaded_balance = max(0.0, float(save_data["balance"]))
+        loaded_balance = float(save_data["balance"])
+        if not math.isfinite(loaded_balance):
+            raise ValueError("Save balance must be finite")
+        loaded_balance = max(0.0, loaded_balance)
         loaded_game_over = bool(save_data.get("game_over", False))
         loaded_game_won = (
             bool(save_data.get("game_won", False)) and not loaded_game_over
@@ -1306,14 +1318,8 @@ def load_game(slot_number):
             if not loaded_unlocked:
                 loaded_unlocked = list(STARTING_UNLOCKED_JUICES)
         else:
-            # Legacy saves had no unlock list: keep recipes they already made.
-            loaded_unlocked = list(STARTING_UNLOCKED_JUICES)
-            for juice_name in juice_recipes:
-                if (
-                    juice_name not in loaded_unlocked
-                    and loaded_made_juices[juice_name] > 0
-                ):
-                    loaded_unlocked.append(juice_name)
+            # Pre-v5 saves had no unlock tracking and allowed every recipe.
+            loaded_unlocked = list(juice_recipes)
 
         # v5 introduced auto-supply. Older saves used manual purchase requests,
         # so keep them in manual mode instead of silently auto-spending.
@@ -1398,9 +1404,12 @@ def load_game(slot_number):
                 int(save_data.get("turns_left_in_month", TURNS_PER_MONTH)),
             ),
         )
+        loaded_tax_rate = float(save_data.get("tax_rate", INITIAL_TAX_RATE))
+        if not math.isfinite(loaded_tax_rate):
+            loaded_tax_rate = INITIAL_TAX_RATE
         loaded_tax_rate = min(
             MAX_TAX_RATE,
-            max(0.0, float(save_data.get("tax_rate", INITIAL_TAX_RATE))),
+            max(0.0, loaded_tax_rate),
         )
         loaded_customer_arrival_in = int(
             save_data.get(
