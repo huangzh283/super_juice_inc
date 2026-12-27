@@ -14,7 +14,23 @@ Build the business to a **$2,000** balance to win.
 **[Download the latest release](https://github.com/huangzh283/super_juice_inc/releases/latest)**
 — no git required. Prefer to run from source? See [Run](#run).
 
+## Interactive UI
+
+Interactive terminals open a full-screen interface with a **Play / Settings /
+Quit** title menu, a control-room hub, and in-UI screens for SuperCart, Make
+Juice, Sell, Saves, Staff, Customers, Business, and Help. Use `W/S` or the
+arrow keys to navigate, `Enter` to select, and `Esc` to go back.
+
+Customize the theme under **Settings → Color Spectrum**, including live
+hue/saturation/brightness sliders and every palette color. Settings persist in
+`saves/ui_settings.json`. The UI needs at least a 76x22 terminal.
+
+Prefer the original text menus? Run `SUPER_JUICE_CLASSIC=1 python3
+terminal_prototype.py` (non-TTY/scripted runs also use classic mode).
+
 ## Screenshots
+
+The screenshots below show the classic text-mode interface:
 
 ![Super Juice INC. main menu](docs/screenshots/main-menu.png)
 
@@ -86,16 +102,18 @@ py terminal_prototype.py
   wage, sets the monthly auto-supply budget, and shows their status.
 - **Customers** shows waiting orders, patience, and each customer's willingness
   to pay.
-- **Settings** ends the month early, opens or closes the shop, or starts a new
+- **Business** ends the month early, opens or closes the shop, or starts a new
   game.
-- **Help** (option 9) shows prices, stock, costs, and wages in one screen.
+- **Settings** controls color mode, the color spectrum theme, animations, quit
+  confirmation, and key hints.
+- **Help** shows prices, stock, costs, and wages in one screen.
 
 Each action uses one turn, and a month is 30 turns. Months end automatically:
 wages are paid and tax is charged on monthly profit (revenue minus ingredient
 costs and staff wages), not on your bank balance. The tax rate rises from 10%
 toward a 30% cap. If you cannot pay, the business goes bankrupt: cash, stock,
 and ingredients are liquidated, the shop closes, and you can start a new game
-from **Settings**. Saves use format version 5; older saves still load.
+from **Business**. Saves use format version 5; older saves still load.
 
 Chefs prepare orders from inventory. They auto-buy missing ingredients up to
 the monthly supply budget (default **$25**) and skip orders they cannot fund.
@@ -106,7 +124,7 @@ up to **2 orders per turn**; Intermediate Chefs prepare **1**.
 You start with only apple juice in customer demand. Crafting a juice unlocks it
 for future orders, and earlier recipes stay more common. A customer's
 satisfaction raises their patience and willingness to pay, so prices above what
-they will pay produce no sale. Reach **$2,000** to win; **Settings > Start New
+they will pay produce no sale. Reach **$2,000** to win; **Business > Start New
 Game** starts over after a win or bankruptcy.
 
 ## Layout
