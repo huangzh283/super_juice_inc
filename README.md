@@ -8,7 +8,7 @@ A juice-company management game, playable in the terminal.
 
 Buy fruit, make juice, set prices, and sell to customers. Hire chefs and
 cashiers to automate production and sales, keep the shop open so customers
-arrive, and watch your margins as taxes and wages rise.
+arrive, and watch your margins as wages and taxes come due every 30 turns.
 
 **[Download the latest release](https://github.com/huangzh283/super_juice_inc/releases/latest)**
 — no git required. Prefer to run from source? See [Run](#run).
@@ -37,10 +37,20 @@ py terminal_prototype.py
 
 - **SuperCart** buys fruit.
 - **Make Juice** turns fruit into stock.
-- **Sell** sets prices or sells stock directly.
-- **Staff** hires chefs and cashiers and shows their status.
-- **Settings** opens or closes the shop and advances the month.
+- **Sell** sets prices or sells stock wholesale at 50% of retail while the
+  shop is open.
+- **Staff** hires chefs and cashiers, sets pay no lower than each role's base
+  wage, and shows their status.
+- **Settings** ends the month early, opens or closes the shop, or starts a new
+  game.
 - **Help** (option 9) shows prices, stock, costs, and wages in one screen.
+
+Each action uses one turn, and a month is 30 turns. Months end automatically:
+wages are paid and tax is charged on monthly profit (revenue minus ingredient
+costs and staff wages), not on your bank balance. The tax rate rises from 10%
+toward a 30% cap. If you cannot pay, the business goes bankrupt: cash, stock,
+and ingredients are liquidated, the shop closes, and you can start a new game
+from **Settings**.
 
 Chefs prepare orders from inventory. If they are missing ingredients, they
 create a purchase request you can approve or deny under **Staff > Staff Status**.

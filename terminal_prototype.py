@@ -1,5 +1,6 @@
 # Imports
 import json
+import math
 import os
 import random
 from collections import Counter
@@ -16,9 +17,15 @@ def clear():
 # Balance Constants
 # ======================================================================
 STARTING_BALANCE = 150.00
+TURNS_PER_MONTH = 30
 INITIAL_TAX_RATE = 0.10
 MAX_TAX_RATE = 0.30
 TAX_RATE_GROWTH = 1.10
+MIN_JUICE_PRICE = 0.01
+MAX_JUICE_PRICE_MULTIPLIER = 2.0
+# Wholesale lets the player clear stock without a customer, but pays half
+# retail, requires the shop to be open, and gets no cashier multiplier.
+WHOLESALE_PRICE_RATE = 0.5
 
 MAX_CUSTOMERS = 5
 CUSTOMER_MIN_ORDER = 1
@@ -48,11 +55,16 @@ inventory = []
 staff_list = []
 customer_list = []
 month = 1
+turns_left_in_month = TURNS_PER_MONTH
 tax_rate = INITIAL_TAX_RATE
 customer_arrival_in = random.randint(CUSTOMER_ARRIVAL_MIN, CUSTOMER_ARRIVAL_MAX)
 shop_open = True
+game_over = False
 # Cashier sales earned since the last payroll, shown on Advance Month.
 staff_earnings_since_payroll = 0.0
+# Monthly profit counters used as the tax base.
+monthly_revenue = 0.0
+monthly_ingredient_spend = 0.0
 shop_items = {
     "apple": 1.00,
     "banana": 0.50,
@@ -70,7 +82,7 @@ juice_recipes = {
     "fruit punch": ["apple", "banana", "orange", "grapes", "watermelon"],
 }
 
-juice_prices = {
+DEFAULT_JUICE_PRICES = {
     "apple juice": 3.00,
     "banana juice": 3.00,
     "orange juice": 4.00,
@@ -78,6 +90,14 @@ juice_prices = {
     "watermelon juice": 12.00,
     "fruit punch": 15.00,
 }
+juice_prices = dict(DEFAULT_JUICE_PRICES)
+
+
+def get_max_juice_price(juice_name):
+    return round(
+        DEFAULT_JUICE_PRICES[juice_name] * MAX_JUICE_PRICE_MULTIPLIER,
+        2,
+    )
 
 made_juices = {juice_name: 0 for juice_name in juice_recipes}
 
@@ -117,7 +137,9 @@ class Staff(Person):
         self.person_type = staff_type
         self.type = staff_type
         self.role = staff_type
-        self.hourly_cost = float(hourly_cost)
+        role_details = staff_roles.get(staff_type, {})
+        minimum_cost = float(role_details.get("hourly_cost", 0.0))
+        self.hourly_cost = max(float(hourly_cost), minimum_cost)
         self.hourly_worth = float(hourly_worth)
         self.initial_cost = float(initial_cost)
         self.salary = self.hourly_cost * STAFF_HOURS_PER_MONTH
@@ -204,12 +226,19 @@ class Staff(Person):
         staff.person_type = role
         staff.type = role
         staff.role = role
-        staff.hourly_cost = float(data.get("hourly_cost", staff.hourly_cost))
-        staff.hourly_worth = float(data.get("hourly_worth", staff.hourly_worth))
+        minimum_cost = float(role_details.get("hourly_cost", 0.0))
+        loaded_cost = float(data.get("hourly_cost", staff.hourly_cost))
+        if not math.isfinite(loaded_cost):
+            loaded_cost = minimum_cost
+        staff.hourly_cost = max(minimum_cost, loaded_cost)
+        loaded_worth = float(data.get("hourly_worth", staff.hourly_worth))
+        if not math.isfinite(loaded_worth):
+            loaded_worth = float(role_details.get("hourly_worth", 0.0))
+        staff.hourly_worth = max(0.0, loaded_worth)
         staff.initial_cost = float(data.get("initial_cost", staff.initial_cost))
-        staff.salary = float(
-            data.get("salary", staff.hourly_cost * STAFF_HOURS_PER_MONTH)
-        )
+        # Salary always follows the hourly rate, so loaded $0 wages can't
+        # bypass the minimum wage.
+        staff.salary = calculate_staff_salary(staff)
         staff.wait_time = int(data.get("wait_time", staff.wait_time))
 
         loaded_log = data.get("activity_log", [])
@@ -330,7 +359,7 @@ staff_roles = {
 
 SAVE_DIRECTORY = Path(__file__).resolve().parent / "saves"
 SAVE_DIRECTORY.mkdir(exist_ok=True)
-SAVE_VERSION = 3
+SAVE_VERSION = 4
 
 # ======================================================================
 # General Helper Functions
@@ -361,12 +390,41 @@ def shop_is_open():
 
 def open_shop():
     global shop_open
+    if game_over:
+        return False
     shop_open = True
+    return True
 
 
 def close_shop():
     global shop_open
     shop_open = False
+
+
+def reset_game():
+    """Start a fresh business in the current process."""
+    global balance, cart, inventory, made_juices, juice_prices
+    global staff_list, customer_list, month, turns_left_in_month, tax_rate
+    global customer_arrival_in, shop_open, game_over
+    global staff_earnings_since_payroll, monthly_revenue, monthly_ingredient_spend
+
+    balance = STARTING_BALANCE
+    cart = []
+    inventory = []
+    juice_prices.clear()
+    juice_prices.update(DEFAULT_JUICE_PRICES)
+    made_juices = {juice_name: 0 for juice_name in juice_recipes}
+    staff_list = []
+    customer_list = []
+    month = 1
+    turns_left_in_month = TURNS_PER_MONTH
+    tax_rate = INITIAL_TAX_RATE
+    customer_arrival_in = random.randint(CUSTOMER_ARRIVAL_MIN, CUSTOMER_ARRIVAL_MAX)
+    shop_open = True
+    game_over = False
+    staff_earnings_since_payroll = 0.0
+    monthly_revenue = 0.0
+    monthly_ingredient_spend = 0.0
 
 
 # Read names.txt and return one randomly selected name.
@@ -447,7 +505,7 @@ def craft_juice(juice_name, quantity):
 
 # Sell one customer's order from stock. Returns earnings, or None on failure.
 def fill_customer_order(customer_index):
-    global balance
+    global balance, monthly_revenue
 
     if not 0 <= customer_index < len(customer_list):
         return None
@@ -463,6 +521,7 @@ def fill_customer_order(customer_index):
     earnings = juice_prices[juice_name] * quantity * multiplier
     made_juices[juice_name] -= quantity
     balance += earnings
+    monthly_revenue += earnings
     customer_list.pop(customer_index)
     return earnings
 
@@ -590,7 +649,7 @@ def request_supplies_for_chef(chef):
 
 # Approve a pending purchase request and put the ingredients in inventory.
 def approve_staff_request(staff):
-    global balance
+    global balance, monthly_ingredient_spend
 
     request = staff.pending_request
     if not request:
@@ -608,6 +667,7 @@ def approve_staff_request(staff):
     for ingredient, amount in request["ingredients"].items():
         inventory.extend([str(ingredient)] * int(amount))
     balance -= cost
+    monthly_ingredient_spend += cost
     staff.log_activity(
         f"Manager approved {request['description']} for ${cost:.2f}."
     )
@@ -785,15 +845,28 @@ def expire_impatient_customers():
             print(f"{customer.return_name()} got tired of waiting and left.")
 
 
-# Run one turn of the shop: staff work, customers wait, then someone arrives.
+# Run one turn of the shop, then advance the monthly clock.
 def advance_world():
-    if not shop_open:
+    if game_over:
         return
 
-    staff_work()
+    if shop_open:
+        staff_work()
+        generate_customer_at_random_interval()
+    # Time does not pause while the shop is closed: waiting customers lose
+    # patience, stale requests are dropped, and the month clock keeps running.
     expire_impatient_customers()
     cancel_stale_staff_requests()
-    generate_customer_at_random_interval()
+    tick_month_clock()
+
+
+def tick_month_clock():
+    global turns_left_in_month
+
+    turns_left_in_month = max(0, turns_left_in_month - 1)
+    if turns_left_in_month == 0:
+        print("The month ended.")
+        advance_month()
 
 
 # ======================================================================
@@ -899,10 +972,14 @@ def save_game(slot_number):
         "staff_list": [staff.to_dict() for staff in staff_list],
         "customer_list": [customer.to_dict() for customer in customer_list],
         "month": month,
+        "turns_left_in_month": turns_left_in_month,
         "tax_rate": tax_rate,
         "customer_arrival_in": customer_arrival_in,
         "shop_open": shop_open,
+        "game_over": game_over,
         "staff_earnings_since_payroll": staff_earnings_since_payroll,
+        "monthly_revenue": monthly_revenue,
+        "monthly_ingredient_spend": monthly_ingredient_spend,
     }
 
     try:
@@ -918,8 +995,9 @@ def save_game(slot_number):
 def load_game(slot_number):
     global balance, cart, inventory, made_juices, juice_prices
     global staff_list, customer_list
-    global month, tax_rate, customer_arrival_in, shop_open
-    global staff_earnings_since_payroll
+    global month, turns_left_in_month, tax_rate, customer_arrival_in, shop_open
+    global game_over, staff_earnings_since_payroll
+    global monthly_revenue, monthly_ingredient_spend
 
     save_path = get_save_path(slot_number)
     if not save_path.exists():
@@ -941,7 +1019,8 @@ def load_game(slot_number):
             )
 
         balance = max(0.0, float(save_data["balance"]))
-        shop_open = bool(save_data.get("shop_open", True))
+        game_over = bool(save_data.get("game_over", False))
+        shop_open = bool(save_data.get("shop_open", True)) and not game_over
         cart = list(save_data.get("cart", []))
         inventory = list(save_data.get("inventory", []))
         loaded_made_juices = save_data.get("made_juices", {})
@@ -951,12 +1030,24 @@ def load_game(slot_number):
             juice_name: int(loaded_made_juices.get(juice_name, 0))
             for juice_name in juice_recipes
         }
-        loaded_juice_prices = save_data.get("juice_prices", juice_prices)
+        loaded_juice_prices = save_data.get("juice_prices", {})
         if not isinstance(loaded_juice_prices, dict):
-            loaded_juice_prices = juice_prices
+            loaded_juice_prices = {}
         for juice_name in juice_recipes:
-            juice_prices[juice_name] = float(
-                loaded_juice_prices.get(juice_name, juice_prices[juice_name])
+            default_price = DEFAULT_JUICE_PRICES[juice_name]
+            raw_price = loaded_juice_prices.get(juice_name, default_price)
+            try:
+                price = float(raw_price)
+            except (TypeError, ValueError):
+                price = default_price
+            if not math.isfinite(price):
+                price = default_price
+            juice_prices[juice_name] = round(
+                max(
+                    MIN_JUICE_PRICE,
+                    min(get_max_juice_price(juice_name), price),
+                ),
+                2,
             )
 
         loaded_staff = save_data.get("staff_list", [])
@@ -980,6 +1071,13 @@ def load_game(slot_number):
         ]
 
         month = int(save_data.get("month", 1))
+        turns_left_in_month = max(
+            1,
+            min(
+                TURNS_PER_MONTH,
+                int(save_data.get("turns_left_in_month", TURNS_PER_MONTH)),
+            ),
+        )
         tax_rate = min(
             MAX_TAX_RATE,
             max(0.0, float(save_data.get("tax_rate", INITIAL_TAX_RATE))),
@@ -993,6 +1091,16 @@ def load_game(slot_number):
         staff_earnings_since_payroll = max(
             0.0, float(save_data.get("staff_earnings_since_payroll", 0.0))
         )
+        monthly_revenue = max(0.0, float(save_data.get("monthly_revenue", 0.0)))
+        monthly_ingredient_spend = max(
+            0.0, float(save_data.get("monthly_ingredient_spend", 0.0))
+        )
+        if not math.isfinite(monthly_revenue):
+            monthly_revenue = 0.0
+        if not math.isfinite(monthly_ingredient_spend):
+            monthly_ingredient_spend = 0.0
+        if not math.isfinite(staff_earnings_since_payroll):
+            staff_earnings_since_payroll = 0.0
         return True
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
         print(f"Could not load save: {error}")
@@ -1046,7 +1154,7 @@ def get_positive_quantity(message):
         return quantity
 
 
-def get_positive_price(message):
+def get_positive_price(message, minimum=MIN_JUICE_PRICE, maximum=None):
     while True:
         value = prompt(message).strip()
         if is_exit_response(value):
@@ -1057,11 +1165,40 @@ def get_positive_price(message):
             print("Please enter a valid price.")
             continue
 
-        if price < 0:
-            print("Price cannot be negative.")
+        if not math.isfinite(price):
+            print("Please enter a finite price.")
+            continue
+        if price < minimum:
+            print(f"Price must be at least ${minimum:.2f}.")
+            continue
+        if maximum is not None and price > maximum:
+            print(f"Price cannot be more than ${maximum:.2f}.")
             continue
 
         return round(price, 2)
+
+
+def get_staff_hourly_cost(message, minimum):
+    while True:
+        value = prompt(message).strip()
+        if is_exit_response(value):
+            return EXIT_PROMPT
+        try:
+            hourly_cost = float(value)
+        except ValueError:
+            print("Please enter a valid hourly pay.")
+            continue
+
+        if not math.isfinite(hourly_cost):
+            print("Please enter a finite hourly pay.")
+            continue
+        if hourly_cost < minimum:
+            print(
+                f"Minimum hourly pay for this role is ${minimum:.2f} "
+                f"(${minimum * STAFF_HOURS_PER_MONTH:.2f}/month)."
+            )
+            continue
+        return round(hourly_cost, 2)
 
 
 def get_cart_total():
@@ -1094,8 +1231,11 @@ def print_status_bar():
     parts = [
         f"Balance ${balance:.2f}",
         f"Month {month}",
+        f"Turns {turns_left_in_month}/{TURNS_PER_MONTH}",
         f"Shop {'OPEN' if shop_is_open() else 'CLOSED'}",
     ]
+    if game_over:
+        parts.append("BANKRUPT")
     if staff_list:
         parts.append(f"Staff {get_staff_summary()}")
     parts.append(f"Customers {len(customer_list)}")
@@ -1110,8 +1250,14 @@ def show_main_menu():
     print("You selected Main Menu.")
     print(f"Your balance is: ${balance:.2f}")
     print(f"Shop Status: {'OPEN' if shop_is_open() else 'CLOSED'}")
-    print(f"Month: {month}")
+    print(f"Month: {month} ({turns_left_in_month} of {TURNS_PER_MONTH} turns left)")
     print(f"Tax rate: {tax_rate * 100:.2f}% (max {MAX_TAX_RATE * 100:.2f}%)")
+    print(
+        f"Month so far: Revenue ${monthly_revenue:.2f} | "
+        f"Ingredients ${monthly_ingredient_spend:.2f}"
+    )
+    if game_over:
+        print("Status: BANKRUPT - start a new game from Settings.")
 
     if inventory:
         print("\nIngredients")
@@ -1146,7 +1292,7 @@ def show_main_menu():
 
 # Display and optionally check out the shopping cart.
 def show_cart():
-    global balance
+    global balance, monthly_ingredient_spend
 
     clear()
     print("SuperCart - Cart")
@@ -1180,6 +1326,7 @@ def show_cart():
         return False
 
     balance = balance - cart_total
+    monthly_ingredient_spend += cart_total
     inventory.extend(cart)
     cart.clear()
     print(f"Checkout complete! Your balance is now ${balance:.2f}.")
@@ -1343,9 +1490,9 @@ def make_juice():
             break
 
 
-# Set retail prices or manually sell made juice.
+# Set retail prices or sell made juice wholesale.
 def sell_juice():
-    global balance
+    global balance, monthly_revenue
 
     print("You selected Sell.")
     while True:
@@ -1353,7 +1500,7 @@ def sell_juice():
         print_status_bar()
         selection = prompt(
             "Select an option:\n"
-            "1. Sell Juice\n"
+            "1. Wholesale Juice (50% of retail)\n"
             "2. Set Juice Prices\n"
             "3. Exit\n> "
         ).strip()
@@ -1364,6 +1511,13 @@ def sell_juice():
             break
 
         if selection == "1":
+            if not shop_is_open():
+                print(
+                    "The shop is closed. Open it in Settings before selling "
+                    "wholesale."
+                )
+                press_enter()
+                continue
             if not any(made_juices.values()):
                 print("You do not have any made juice to sell.")
                 press_enter()
@@ -1371,10 +1525,12 @@ def sell_juice():
 
             juice_names = list(juice_recipes)
             for index, juice_name in enumerate(juice_names, start=1):
+                wholesale_price = (
+                    juice_prices[juice_name] * WHOLESALE_PRICE_RATE
+                )
                 print(
                     f"{index}. {juice_name.title()} - "
-                    f"Price ${juice_prices[juice_name]:.2f} - "
-                    f"Profit ${get_juice_unit_profit(juice_name):.2f}/unit - "
+                    f"Wholesale ${wholesale_price:.2f}/unit - "
                     f"Stock x{made_juices[juice_name]}"
                 )
 
@@ -1408,16 +1564,22 @@ def sell_juice():
                 press_enter()
                 continue
 
-            cashier_multiplier = get_cashier_sales_multiplier()
-            total_earnings = juice_prices[selected_juice] * amount * cashier_multiplier # type: ignore
+            wholesale_unit_price = (
+                juice_prices[selected_juice] * WHOLESALE_PRICE_RATE
+            )
+            total_earnings = round(wholesale_unit_price * amount, 2) # type: ignore
             made_juices[selected_juice] -= amount # type: ignore
             balance += total_earnings
+            monthly_revenue += total_earnings
             print(
-                f"Sold {amount} {selected_juice}(s) for ${total_earnings:.2f} "
-                f"({cashier_multiplier:.2f}x cashier sales boost). "
+                f"Sold {amount} {selected_juice}(s) wholesale for "
+                f"${total_earnings:.2f} "
+                f"(50% of retail; no cashier boost). "
                 f"Your new balance is ${balance:.2f}."
             )
+            print("Wholesale sale ends the turn; returning to the main menu.")
             press_enter()
+            break
 
         elif selection == "2":
             juice_names = list(juice_recipes)
@@ -1425,6 +1587,7 @@ def sell_juice():
                 print(
                     f"{index}. {juice_name.title()} - "
                     f"Price ${juice_prices[juice_name]:.2f} - "
+                    f"Max ${get_max_juice_price(juice_name):.2f} - "
                     f"Cost ${get_juice_unit_cost(juice_name):.2f} - "
                     f"Profit ${get_juice_unit_profit(juice_name):.2f}/unit"
                 )
@@ -1442,7 +1605,9 @@ def sell_juice():
                 continue
 
             new_price = get_positive_price(
-                f"Enter the new retail price for {selected_juice}: $"
+                f"Enter the new retail price for {selected_juice} "
+                f"(${MIN_JUICE_PRICE:.2f}-${get_max_juice_price(selected_juice):.2f}): $",
+                maximum=get_max_juice_price(selected_juice),
             )
             if is_exit_response(new_price):
                 print("Cancelled. Returning to the main menu.")
@@ -1781,8 +1946,10 @@ def staff_tab():
             staff_index = int(choice) - 1
             if selection == "2":
                 staff = staff_list[staff_index]
-                new_cost = get_positive_price(
-                    f"Enter {staff['name']}'s hourly cost: $"
+                role_details = staff_roles.get(staff["role"], {})
+                new_cost = get_staff_hourly_cost(
+                    f"Enter {staff['name']}'s hourly cost: $",
+                    float(role_details.get("hourly_cost", 0.0)),
                 )
                 if is_exit_response(new_cost):
                     print("Cancelled pay change.")
@@ -1927,18 +2094,32 @@ def generate_customer_at_random_interval():
         press_enter()
 
 
-# Advance to the next month and apply staff wages plus taxes.
+# Finish the month: charge wages, then tax on monthly profit only.
 def advance_month():
-    global balance, month, tax_rate, staff_earnings_since_payroll
+    global balance, month, turns_left_in_month, tax_rate
+    global staff_earnings_since_payroll, monthly_revenue, monthly_ingredient_spend
+    global game_over
+
+    if game_over:
+        print("The business is bankrupt. Start a new game from Settings.")
+        press_enter()
+        return
 
     month += 1
+    turns_left_in_month = TURNS_PER_MONTH
 
     staff_wages = sum(calculate_staff_salary(staff) for staff in staff_list)
     staff_earned = staff_earnings_since_payroll
-    taxes = max(0.0, balance) * tax_rate
+    revenue = monthly_revenue
+    ingredient_spend = monthly_ingredient_spend
+    profit = revenue - ingredient_spend - staff_wages
+    taxes = max(0.0, profit) * tax_rate
     total_expenses = staff_wages + taxes
 
     print(f"Advanced to Month {month}.")
+    print(f"Revenue: ${revenue:.2f}")
+    print(f"Ingredient costs: ${ingredient_spend:.2f}")
+    print(f"Taxable profit: ${profit:.2f}")
     staff_net = staff_earned - staff_wages
     staff_net_sign = "-" if staff_net < 0 else "+"
     print(f"Staff earned: ${staff_earned:.2f}")
@@ -1947,15 +2128,24 @@ def advance_month():
     print(f"Taxes: ${taxes:.2f}")
     print(f"Total expenses: ${total_expenses:.2f}")
     staff_earnings_since_payroll = 0.0
+    monthly_revenue = 0.0
+    monthly_ingredient_spend = 0.0
 
     if total_expenses > balance:
         balance = 0.0
         staff_list.clear()
         customer_list.clear()
+        inventory.clear()
+        cart.clear()
+        for juice_name in made_juices:
+            made_juices[juice_name] = 0
         close_shop()
         tax_rate = INITIAL_TAX_RATE
+        game_over = True
         print("You could not cover this month's expenses.")
-        print("Your staff quit, customers left, and the shop is closed.")
+        print("GAME OVER: the business is bankrupt.")
+        print("Your staff quit, customers left, and stock was liquidated.")
+        print("Start a new game from Settings.")
     else:
         balance -= total_expenses
         tax_rate = min(MAX_TAX_RATE, tax_rate * TAX_RATE_GROWTH)
@@ -1972,14 +2162,25 @@ def settings_tab():
         print_status_bar()
         print("Settings")
         print("-" * 30)
+        print(
+            f"Month: {month} | Turns left: "
+            f"{turns_left_in_month}/{TURNS_PER_MONTH}"
+        )
         print(f"Tax rate: {tax_rate * 100:.2f}% (max {MAX_TAX_RATE * 100:.2f}%)")
+        print(
+            f"Month so far: Revenue ${monthly_revenue:.2f} | "
+            f"Ingredients ${monthly_ingredient_spend:.2f}"
+        )
         print(f"Shop open: {'Yes' if shop_is_open() else 'No'}")
+        if game_over:
+            print("Status: BANKRUPT - start a new game.")
         selection = prompt(
             "Select an option:\n"
-            "1. Advance Month\n"
+            "1. End Month Early\n"
             "2. Open Shop\n"
             "3. Close Shop\n"
-            "4. Exit\n> "
+            "4. Exit\n"
+            "5. Start New Game\n> "
         ).strip()
 
         if is_exit_response(selection):
@@ -1990,8 +2191,12 @@ def settings_tab():
         if selection == "1":
             advance_month()
         elif selection == "2":
-            open_shop()
-            print("The shop is now open.")
+            if open_shop():
+                print("The shop is now open.")
+            else:
+                print(
+                    "The business is bankrupt. Start a new game instead."
+                )
             press_enter()
         elif selection == "3":
             close_shop()
@@ -2001,6 +2206,16 @@ def settings_tab():
             print("Returning to the main menu.")
             press_enter()
             break
+        elif selection == "5":
+            confirm = prompt(
+                "Start a new game? Current progress will be lost. (y/n): "
+            ).strip().lower()
+            if not is_exit_response(confirm) and confirm in ("yes", "y"):
+                reset_game()
+                print("Started a new game.")
+            else:
+                print("New game cancelled.")
+            press_enter()
         else:
             print("Invalid selection.")
             press_enter()
@@ -2016,9 +2231,12 @@ def help_tab():
     print("=" * 64)
     print(
         f"Balance: ${balance:.2f} | Month {month} | "
+        f"Turns left: {turns_left_in_month}/{TURNS_PER_MONTH} | "
         f"Shop: {'OPEN' if shop_is_open() else 'CLOSED'}"
     )
     print(f"Tax rate: {tax_rate * 100:.2f}% (max {MAX_TAX_RATE * 100:.2f}%)")
+    print("Tax is charged on monthly profit (revenue - ingredients - wages).")
+    print("Wholesale sells stock at 50% of retail while the shop is open.")
 
     print("\nFruit Market & Inventory")
     print("-" * 64)
@@ -2062,12 +2280,15 @@ def help_tab():
     pending_requests = sum(1 for staff in staff_list if staff.pending_request)
     print(f"Hired: {len(staff_list)} ({get_staff_summary()})")
     print(f"Pending staff purchase requests: {pending_requests}")
+    print("Staff pay cannot be cut below the base salary shown above.")
 
     print("\nQuick Guide")
     print("-" * 64)
     print("SuperCart buys fruit. Make Juice turns fruit into stock.")
-    print("Sell sets prices or sells stock. Staff automates chef/cashier work.")
-    print("Settings opens/closes the shop and advances the month.")
+    print("Sell sets prices or sells stock wholesale at 50% while open.")
+    print("Staff automates chef/cashier work; pay must stay at or above base.")
+    print("Each action uses a turn; 30 turns make a month.")
+    print("Settings ends the month early, opens/closes the shop, or restarts.")
     print(f"Customers waiting: {len(customer_list)}")
     press_enter()
 
