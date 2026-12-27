@@ -15,17 +15,14 @@ arrive, and watch your margins as taxes and wages rise.
 
 ## Run
 
-Requires Python 3.10+ and one dependency (`clear`). Run the game from this
-folder: `names.txt` and `saves/` are resolved relative to the working directory.
+Requires Python 3.10+. No third-party dependencies, no install step. Run the
+game from this folder: `names.txt` and `saves/` are resolved relative to the
+working directory.
 
 ### macOS and Linux
 
-The commands are the same on both:
-
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python terminal_prototype.py
+python3 terminal_prototype.py
 ```
 
 ### Windows
@@ -33,9 +30,7 @@ python3 -m venv .venv
 Use PowerShell or Command Prompt:
 
 ```bat
-py -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python terminal_prototype.py
+py terminal_prototype.py
 ```
 
 ## How to play
@@ -56,7 +51,6 @@ create a purchase request you can approve or deny under **Staff > Staff Status**
 | --- | --- |
 | `terminal_prototype.py` | Playable terminal prototype |
 | `names.txt` / `names.json` | Customer/staff name pools |
-| `requirements.txt` | Python dependency (`clear`) |
 | `saves/` | Local JSON save slots (ignored by git) |
 
 ## License
