@@ -14,6 +14,48 @@ Build the business to a **$2,000** balance to win.
 **[Download the latest release](https://github.com/huangzh283/super_juice_inc/releases/latest)**
 — no git required. Prefer to run from source? See [Run](#run).
 
+## Screenshots
+
+![Super Juice INC. main menu](docs/screenshots/main-menu.png)
+
+The Main Menu status screen shows your goal, tax rate, month totals, unlocked
+juices, supply budget, and juice prices:
+
+![Main menu status screen](docs/screenshots/main-menu-status.png)
+
+Buy fruit through **SuperCart**, add it to your cart, and check out:
+
+![SuperCart shop](docs/screenshots/supercart-shop-empty.png)
+
+![Three apples added to the SuperCart cart](docs/screenshots/supercart-added.png)
+
+![SuperCart cart and checkout prompt](docs/screenshots/supercart-cart.png)
+
+![Checkout complete with the balance updated](docs/screenshots/supercart-checkout.png)
+
+<details>
+<summary>Full SuperCart walkthrough</summary>
+
+![SuperCart menu](docs/screenshots/supercart-menu.png)
+
+![SuperCart shop before adding items](docs/screenshots/supercart-shop-empty.png)
+
+![Typing apple in SuperCart](docs/screenshots/supercart-type-apple.png)
+
+![Apple quantity prompt](docs/screenshots/supercart-quantity-prompt.png)
+
+![Entering a quantity of 3](docs/screenshots/supercart-quantity-3.png)
+
+![Three apples added to the cart](docs/screenshots/supercart-added.png)
+
+![Exiting the SuperCart shop](docs/screenshots/supercart-exit.png)
+
+![SuperCart cart with three apples and checkout prompt](docs/screenshots/supercart-cart.png)
+
+![Checkout complete](docs/screenshots/supercart-checkout.png)
+
+</details>
+
 ## Run
 
 Requires Python 3.10+. No third-party dependencies, no install step. Run the
@@ -74,6 +116,7 @@ Game** starts over after a win or bankruptcy.
 | `terminal_prototype.py` | Playable terminal prototype |
 | `names.txt` / `names.json` | Customer/staff name pools |
 | `saves/` | Local JSON save slots (ignored by git) |
+| `docs/screenshots/` | Screenshots used in this README |
 
 ## License
 
