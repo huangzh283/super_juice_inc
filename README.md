@@ -97,6 +97,33 @@ Use PowerShell or Command Prompt:
 py terminal_prototype.py
 ```
 
+## Play on your home LAN (optional, no sudo)
+
+Run the host on this computer:
+
+```sh
+python3 lan_host.py
+```
+
+Then, from another Linux/macOS device on the same Wi-Fi:
+
+```sh
+python3 lan_join.py 192.168.x.x
+```
+
+The host prints the exact address and port to use. It opens a high port
+(default `4000`) without sudo, runs the full-screen game in a PTY for each
+connection, and passes the client's terminal size. Use `--bind 127.0.0.1` for
+local-only testing, `--port` to change the port, `--max-clients` to cap
+players, or `--game` to point at another copy of `terminal_prototype.py`.
+
+This is for a trusted home network only: there is no authentication or
+encryption. By default each player gets separate saves under
+`saves/lan/<player-ip>`; pass `--shared-saves` to share this computer's
+`saves/` and `ui_settings.json` instead. Resize the player's terminal to at
+least 76x22 before connecting; the size is sent at connection time.
+`lan_join.py` currently needs a Linux/macOS terminal (Windows can use WSL).
+
 ## How to play
 
 - **SuperCart** buys fruit.
@@ -137,6 +164,7 @@ Game** starts over after a win or bankruptcy.
 | Path | Purpose |
 | --- | --- |
 | `terminal_prototype.py` | Playable terminal prototype |
+| `lan_host.py` / `lan_join.py` | Optional no-sudo home-LAN host/client |
 | `names.txt` / `names.json` | Customer/staff name pools |
 | `saves/` | Local JSON save slots (ignored by git) |
 | `docs/screenshots/` | Screenshots used in this README |

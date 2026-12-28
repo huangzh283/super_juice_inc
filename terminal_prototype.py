@@ -25,7 +25,7 @@ else:
     import tty
 
 
-GAME_VERSION = "0.4.2"
+GAME_VERSION = "0.4.3"
 
 
 def clear():
