@@ -25,7 +25,7 @@ else:
     import tty
 
 
-GAME_VERSION = "0.4.1"
+GAME_VERSION = "0.4.2"
 
 
 def clear():
@@ -2936,6 +2936,63 @@ DEFAULT_PALETTE = {
 }
 
 
+def _palette_with(**overrides):
+    palette = dict(DEFAULT_PALETTE)
+    palette.update(overrides)
+    return palette
+
+
+COLOR_PRESETS = {
+    "DEFAULT": dict(DEFAULT_PALETTE),
+    "OCEAN": _palette_with(
+        BG=(3, 14, 28),
+        PANEL=(7, 24, 44),
+        PANEL_HI=(12, 42, 68),
+        LINE=(34, 128, 176),
+        PRIMARY=(104, 224, 255),
+        PRIMARY_DIM=(44, 104, 138),
+        AMBER=(255, 198, 92),
+        TEXT=(206, 230, 244),
+        MUTED=(96, 132, 156),
+        DANGER=(255, 111, 124),
+        OK=(112, 239, 184),
+        WHITE=(246, 251, 255),
+        INK=(4, 18, 34),
+    ),
+    "SUNSET": _palette_with(
+        BG=(26, 12, 20),
+        PANEL=(42, 20, 28),
+        PANEL_HI=(72, 32, 38),
+        LINE=(206, 112, 72),
+        PRIMARY=(255, 154, 96),
+        PRIMARY_DIM=(154, 80, 62),
+        AMBER=(255, 206, 102),
+        TEXT=(246, 228, 214),
+        MUTED=(164, 122, 112),
+        DANGER=(255, 94, 112),
+        OK=(190, 238, 144),
+        WHITE=(255, 250, 244),
+        INK=(36, 12, 20),
+    ),
+    "MONO": _palette_with(
+        BG=(2, 8, 4),
+        PANEL=(6, 18, 10),
+        PANEL_HI=(14, 40, 22),
+        LINE=(64, 168, 96),
+        PRIMARY=(146, 255, 166),
+        PRIMARY_DIM=(68, 150, 88),
+        AMBER=(198, 255, 176),
+        TEXT=(192, 236, 198),
+        MUTED=(92, 140, 102),
+        DANGER=(230, 255, 216),
+        OK=(146, 255, 166),
+        WHITE=(236, 255, 238),
+        INK=(2, 10, 5),
+    ),
+}
+COLOR_PRESET_ORDER = tuple(COLOR_PRESETS)
+
+
 def is_rgb_tuple(color) -> bool:
     if not isinstance(color, (tuple, list)) or len(color) != 3:
         return False
@@ -3367,16 +3424,18 @@ class UISettings:
         confirm_quit: bool = True,
         show_hints: bool = True,
         palette=None,
+        seen_welcome: bool = True,
     ):
         self.color_mode = color_mode
         self.animations = animations
         self.confirm_quit = confirm_quit
         self.show_hints = show_hints
         self.palette = sanitize_palette(palette)
+        self.seen_welcome = bool(seen_welcome)
 
     def to_dict(self):
         return {
-            "version": 2,
+            "version": 3,
             "color_mode": self.color_mode.value,
             "animations": bool(self.animations),
             "confirm_quit": bool(self.confirm_quit),
@@ -3385,6 +3444,7 @@ class UISettings:
                 name: rgb_to_hex(color)
                 for name, color in self.palette.items()
             },
+            "seen_welcome": bool(self.seen_welcome),
         }
 
     @classmethod
@@ -3402,6 +3462,9 @@ class UISettings:
             if isinstance(value, bool):
                 setattr(settings, field, value)
         settings.palette = sanitize_palette(data.get("palette"))
+        seen_welcome = data.get("seen_welcome")
+        if isinstance(seen_welcome, bool):
+            settings.seen_welcome = seen_welcome
         return settings
 
     def apply_theme(self):
@@ -3413,7 +3476,7 @@ def load_ui_settings() -> UISettings:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
-        return UISettings()
+        return UISettings(seen_welcome=False)
     return UISettings.from_dict(raw)
 
 
@@ -4072,6 +4135,7 @@ class ColorSpectrumScreen:
         self.field_index = 0
         self.component_index = 0
         self.list_offset = 0
+        self.notice = ""
 
     def current_token(self) -> str:
         return PALETTE_FIELDS[self.field_index][0]
@@ -4081,6 +4145,12 @@ class ColorSpectrumScreen:
         return tuple(
             self.settings.palette.get(token, DEFAULT_PALETTE[token])
         )
+
+    def current_preset_name(self) -> str:
+        for name in COLOR_PRESET_ORDER:
+            if self.settings.palette == COLOR_PRESETS[name]:
+                return name
+        return "CUSTOM"
 
     def _ensure_visible(self, visible: int):
         if self.field_index < self.list_offset:
@@ -4107,9 +4177,28 @@ class ColorSpectrumScreen:
         Palette.apply(self.settings.palette)
 
     def _reset_current(self):
-        token = self.current_token()
+        token, label = PALETTE_FIELDS[self.field_index]
         self.settings.palette[token] = DEFAULT_PALETTE[token]
         Palette.apply(self.settings.palette)
+        self.notice = f"Reset {label} to default."
+
+    def _reset_all(self):
+        self.settings.palette.clear()
+        self.settings.palette.update(DEFAULT_PALETTE)
+        Palette.apply(self.settings.palette)
+        self.notice = "Reset all colors to default."
+
+    def _cycle_preset(self):
+        current = self.current_preset_name()
+        if current in COLOR_PRESET_ORDER:
+            index = (COLOR_PRESET_ORDER.index(current) + 1) % len(COLOR_PRESET_ORDER)
+        else:
+            index = 0
+        name = COLOR_PRESET_ORDER[index]
+        self.settings.palette.clear()
+        self.settings.palette.update(COLOR_PRESETS[name])
+        Palette.apply(self.settings.palette)
+        self.notice = f"Loaded preset: {name}."
 
     def handle_key(self, key: str):
         if is_back_key(key):
@@ -4126,14 +4215,22 @@ class ColorSpectrumScreen:
         if key in ("1", "2", "3"):
             self.component_index = int(key) - 1
             return None
+        if key in ("p", "P"):
+            self._cycle_preset()
+            return "changed"
+        if key in ("x", "X"):
+            self._reset_all()
+            return "changed"
         if key in ("r", "R"):
             self._reset_current()
             return "changed"
         if is_left_key(key):
             self._adjust(-1)
+            self.notice = ""
             return "changed"
         if is_right_key(key):
             self._adjust(1)
+            self.notice = ""
             return "changed"
         return None
 
@@ -4208,7 +4305,10 @@ class ColorSpectrumScreen:
         screen.text(
             rx,
             row,
-            clip_text(f"{label} · {rgb_to_hex(color)}", rw),
+            clip_text(
+                f"{label} · {rgb_to_hex(color)} · {self.current_preset_name()}",
+                rw,
+            ),
             Palette.PRIMARY,
             Palette.PANEL,
         )
@@ -4266,7 +4366,7 @@ class ColorSpectrumScreen:
         screen.text(
             rx,
             row,
-            "TAB / 1-3: pick channel  ·  A/D: adjust",
+            clip_text("TAB/1-3 channel · A/D adjust", rw),
             Palette.MUTED,
             Palette.PANEL,
         )
@@ -4274,8 +4374,16 @@ class ColorSpectrumScreen:
             screen.text(
                 rx,
                 row + 1,
-                "R: reset selected color",
+                clip_text("R reset slot · X all · P preset", rw),
                 Palette.MUTED,
+                Palette.PANEL,
+            )
+        if row + 2 < inner_y + inner_h - 1 and self.notice:
+            screen.text(
+                rx,
+                row + 2,
+                clip_text(self.notice, rw),
+                Palette.PRIMARY,
                 Palette.PANEL,
             )
         if self.settings.show_hints:
@@ -6752,6 +6860,7 @@ class InteractiveApp:
         self.input_return = "action"
         self.report_dialog = None
         self.report_return = "hub"
+        self.report_on_close = None
         self.mode = "title"
         self.running = True
         self.time = 0.0
@@ -6809,14 +6918,39 @@ class InteractiveApp:
             return "CUSTOMER ARRIVED"
         return fallback
 
-    def _show_report(self, title: str, lines, return_mode: str):
+    def _show_report(self, title: str, lines, return_mode: str, on_close=None):
         cleaned = [str(line) for line in lines if str(line).strip()]
         if not cleaned:
             self.mode = return_mode
+            if on_close is not None:
+                on_close()
             return
         self.report_dialog = ReportDialog(title, cleaned)
         self.report_return = return_mode
+        self.report_on_close = on_close
         self.mode = "report"
+
+    def _show_welcome(self):
+        self._show_report(
+            "WELCOME TO SUPER JUICE INC.",
+            [
+                "Buy fruit in SUPERCART, then craft stock in MAKE JUICE.",
+                "Set prices in SELL or fill orders in CUSTOMERS (shop must be open).",
+                "Hire chefs and cashiers in STAFF; use BUSINESS to manage the shop and month.",
+                "Each action uses one turn; 30 turns make a month.",
+                "Goal: reach $2,000 in balance. Open HELP in the hub for the full guide.",
+                "Press ENTER to open the control room.",
+            ],
+            "hub",
+            on_close=self._mark_welcome_seen,
+        )
+
+    def _mark_welcome_seen(self):
+        if not self.settings.seen_welcome:
+            self.settings.seen_welcome = True
+            if self.persist:
+                save_ui_settings(self.settings)
+        return None
 
     def _advance_turn_to_ui(self, prefix_lines=None):
         lines = []
@@ -6948,14 +7082,22 @@ class InteractiveApp:
                 self.report_dialog is not None
                 and self.report_dialog.handle_key(key) == "close"
             ):
+                callback = self.report_on_close
+                self.report_on_close = None
                 self.report_dialog = None
                 self.mode = self.report_return
+                if callback is not None:
+                    event = callback()
+                    if event:
+                        self._handle_action_event(event)
             return None
 
         if self.mode == "title":
             action = self.title_screen.handle_key(key)
             if action == "play":
                 self.mode = "hub"
+                if not self.settings.seen_welcome:
+                    self._show_welcome()
             elif action == "settings":
                 self.mode = "settings"
             elif action == "quit_request":

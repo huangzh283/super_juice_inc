@@ -22,10 +22,12 @@ Juice, Sell, Saves, Staff, Customers, Business, and Help. Use `W/S` or the
 arrow keys to navigate, `Enter` to select, and `Esc` to go back.
 
 Customize the theme under **Settings → Color Spectrum**, including live
-hue/saturation/brightness sliders and every palette color. Settings persist in
-`saves/ui_settings.json`. The UI needs at least a 76x22 terminal. The Saves
-screen shows slot balance/month and saved timestamps, and supports deleting a
-slot after confirmation.
+hue/saturation/brightness sliders, four presets (`DEFAULT`, `OCEAN`, `SUNSET`,
+`MONO`), and reset-one/reset-all controls. Settings persist in
+`saves/ui_settings.json`. Fresh installs show a one-time welcome hint on Play.
+The UI needs at least a 76x22 terminal. The Saves screen shows slot
+balance/month and saved timestamps, and supports deleting a slot after
+confirmation.
 
 Prefer the original text menus? Run `SUPER_JUICE_CLASSIC=1 python3
 terminal_prototype.py` (non-TTY/scripted runs also use classic mode).
