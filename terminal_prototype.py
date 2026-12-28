@@ -25,7 +25,7 @@ else:
     import tty
 
 
-GAME_VERSION = "0.4.0"
+GAME_VERSION = "0.4.1"
 
 
 def clear():
@@ -402,8 +402,18 @@ staff_roles = {
     },
 }
 
-SAVE_DIRECTORY = Path(__file__).resolve().parent / "saves"
-SAVE_DIRECTORY.mkdir(exist_ok=True)
+def resolve_save_directory():
+    override = os.environ.get("SUPER_JUICE_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path(__file__).resolve().parent / "saves"
+
+
+SAVE_DIRECTORY = resolve_save_directory()
+try:
+    SAVE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
 SAVE_VERSION = 5
 
 # ======================================================================
@@ -5353,13 +5363,18 @@ class SavesScreen(ActionScreen):
 
     def __init__(self, settings: UISettings):
         super().__init__(settings)
-        self.menu = MenuList(["SAVE GAME", "LOAD GAME", "BACK"])
+        self.menu = MenuList(["SAVE GAME", "LOAD GAME", "DELETE SAVE", "BACK"])
         self.mode = "menu"
         self.slot_menu = MenuList([])
         self._refresh_slots()
 
     def _refresh_slots(self):
-        action = "SAVE" if self.mode != "load" else "LOAD"
+        if self.mode == "load":
+            action = "LOAD"
+        elif self.mode == "delete":
+            action = "DELETE"
+        else:
+            action = "SAVE"
         labels = []
         for slot in range(1, 4):
             status = "SAVED" if get_save_path(slot).exists() else "EMPTY"
@@ -5371,11 +5386,15 @@ class SavesScreen(ActionScreen):
         if not path.exists():
             return [("Status: EMPTY", Palette.MUTED)]
         try:
+            modified = time.strftime(
+                "%Y-%m-%d %H:%M", time.localtime(path.stat().st_mtime)
+            )
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 raise ValueError
             return [
                 ("Status: SAVED", Palette.OK),
+                (f"Saved: {modified}", Palette.MUTED),
                 (f"Balance: ${float(data.get('balance', 0.0)):.2f}", Palette.TEXT),
                 (
                     f"Month {int(data.get('month', 1))} · "
@@ -5422,6 +5441,22 @@ class SavesScreen(ActionScreen):
             )
         return None
 
+    def _do_delete(self, slot):
+        path = get_save_path(slot)
+        if not path.exists():
+            self.set_notice(f"Save Slot {slot} is already empty.", Palette.MUTED)
+            self._refresh_slots()
+            return None
+        try:
+            path.unlink()
+            self.set_notice(f"Deleted Save Slot {slot}.", Palette.OK)
+        except OSError as exc:
+            self.set_notice(
+                f"Could not delete Save Slot {slot}: {exc}.", Palette.DANGER
+            )
+        self._refresh_slots()
+        return None
+
     def _cancel(self, message):
         self.set_notice(message, Palette.MUTED)
         return None
@@ -5437,8 +5472,18 @@ class SavesScreen(ActionScreen):
             choice = self.menu.handle_key(key)
             if choice is None:
                 return None
-            if choice in (0, 1):
-                self.mode = "save" if choice == 0 else "load"
+            if choice == 0:
+                self.mode = "save"
+                self._refresh_slots()
+                self.set_notice("")
+                return None
+            if choice == 1:
+                self.mode = "load"
+                self._refresh_slots()
+                self.set_notice("")
+                return None
+            if choice == 2:
+                self.mode = "delete"
                 self._refresh_slots()
                 self.set_notice("")
                 return None
@@ -5464,6 +5509,25 @@ class SavesScreen(ActionScreen):
                     },
                 )
             return self._do_save(slot)
+        if self.mode == "delete":
+            if not get_save_path(slot).exists():
+                self.set_notice(
+                    f"Save Slot {slot} is already empty.", Palette.MUTED
+                )
+                return None
+            return (
+                "confirm",
+                {
+                    "message": f"Delete Save Slot {slot}? This cannot be undone.",
+                    "confirm_label": "DELETE",
+                    "cancel_label": "CANCEL",
+                    "callback": lambda yes, slot=slot: (
+                        self._do_delete(slot)
+                        if yes
+                        else self._cancel("Delete cancelled.")
+                    ),
+                },
+            )
         return (
             "confirm",
             {
@@ -5481,11 +5545,12 @@ class SavesScreen(ActionScreen):
     def draw(self, screen: Screen, t: float = 0.0):
         screen.clear(Palette.BG)
         draw_status_header(screen, self.title)
-        left_title = (
-            "SAVE & LOAD"
-            if self.mode == "menu"
-            else "SAVE GAME" if self.mode == "save" else "LOAD GAME"
-        )
+        left_title = {
+            "menu": "SAVE & LOAD",
+            "save": "SAVE GAME",
+            "load": "LOAD GAME",
+            "delete": "DELETE SAVE",
+        }.get(self.mode, "SAVES")
         body_y, body_h, left_w, right_x, right_w = draw_split_panels(
             screen, left_title, "SLOT DETAILS"
         )

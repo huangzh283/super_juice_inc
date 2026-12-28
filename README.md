@@ -23,7 +23,9 @@ arrow keys to navigate, `Enter` to select, and `Esc` to go back.
 
 Customize the theme under **Settings → Color Spectrum**, including live
 hue/saturation/brightness sliders and every palette color. Settings persist in
-`saves/ui_settings.json`. The UI needs at least a 76x22 terminal.
+`saves/ui_settings.json`. The UI needs at least a 76x22 terminal. The Saves
+screen shows slot balance/month and saved timestamps, and supports deleting a
+slot after confirmation.
 
 Prefer the original text menus? Run `SUPER_JUICE_CLASSIC=1 python3
 terminal_prototype.py` (non-TTY/scripted runs also use classic mode).
@@ -76,7 +78,8 @@ Buy fruit through **SuperCart**, add it to your cart, and check out:
 
 Requires Python 3.10+. No third-party dependencies, no install step. Run the
 game from this folder: `names.txt` and `saves/` are resolved relative to the
-working directory.
+working directory. Set `SUPER_JUICE_DATA_DIR` to use a different save/settings
+directory.
 
 ### macOS and Linux
 
