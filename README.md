@@ -34,6 +34,27 @@ terminal_prototype.py` (non-TTY/scripted runs also use classic mode).
 
 ## Screenshots
 
+### Full-screen interface
+
+Interactive terminals open the full-screen TUI shown below at 100x30.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/tui-title.png" alt="Super Juice INC. title screen"><br><b>Title menu</b> — Play, Settings, Quit</td>
+    <td width="50%"><img src="docs/screenshots/tui-hub.png" alt="Control-room hub"><br><b>Control-room hub</b> — dashboard, shop floor, and actions</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/tui-supercart.png" alt="SuperCart screen"><br><b>SuperCart</b> — buy fruit and see cart totals before checkout</td>
+    <td width="50%"><img src="docs/screenshots/tui-spectrum.png" alt="Color Spectrum screen with SUNSET preset"><br><b>Color Spectrum</b> — live palette editor with SUNSET preset</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/tui-welcome.png" alt="First-run welcome dialog"><br><b>Welcome hint</b> — shown once on a fresh install</td>
+    <td width="50%"><img src="docs/screenshots/tui-saves.png" alt="Saves screen with timestamps and delete mode"><br><b>Saves</b> — slot summaries, timestamps, and delete flow</td>
+  </tr>
+</table>
+
+### Classic text-mode interface
+
 The screenshots below show the classic text-mode interface:
 
 ![Super Juice INC. main menu](docs/screenshots/main-menu.png)
